@@ -1,0 +1,48 @@
+# Unified line endings for all text files
+# Prevents line ending issues when working across platforms (Windows, macOS, Linux)
+
+# Auto-detect text files
+* text=auto
+
+# Shell scripts (Unix line endings)
+*.sh text eol=lf
+*.bash text eol=lf
+
+# Windows batch files (Windows line endings)
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# C/C++ source code (Unix line endings)
+*.cpp text eol=lf
+*.h text eol=lf
+*.c text eol=lf
+*.hpp text eol=lf
+
+# CMake files (Unix line endings)
+CMakeLists.txt text eol=lf
+*.cmake text eol=lf
+
+# Documentation (Unix line endings)
+*.md text eol=lf
+*.txt text eol=lf
+README text eol=lf
+LICENSE text eol=lf
+AUTHORS text eol=lf
+CHANGELOG text eol=lf
+
+# Git configuration
+.gitignore text eol=lf
+.gitattributes text eol=lf
+
+# Binary files (no line ending conversion)
+*.o binary
+*.a binary
+*.lib binary
+*.so binary
+*.dylib binary
+*.dll binary
+*.exe binary
+
+# IDE configuration (Unix line endings)
+.vscode/** text eol=lf
+.idea/** text eol=lf
