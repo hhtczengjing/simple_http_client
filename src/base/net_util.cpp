@@ -8,10 +8,17 @@
 #include "simple_http_client/net_util.h"
 
 #include <assert.h>
+#include <cstdlib>
+#include <cstring>
+
+#if defined(_WIN32)
+#include <io.h>
+#else
 #include <netdb.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #include <fcntl.h>
+#endif
 
 namespace net
 {

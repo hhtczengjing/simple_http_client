@@ -46,7 +46,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            build-essential ninja-build pkg-config \
+            build-essential cmake ninja-build pkg-config \
             libssl-dev zlib1g-dev
 
       - name: Install macOS dependencies
@@ -83,12 +83,16 @@ jobs:
       - name: Configure (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: >
-          cmake -S . -B build
-          -G "Visual Studio 17 2022" -A x64
-          -DSIMPLEHTTPCLIENT_BUILD_TESTS=ON
-          -DSIMPLEHTTPCLIENT_INSTALL=OFF
-          -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
+        run: |
+          $toolchain = Join-Path $env:VCPKG_ROOT "scripts/buildsystems/vcpkg.cmake"
+          if (-not (Test-Path $toolchain)) {
+            throw "vcpkg toolchain file not found: $toolchain"
+          }
+          cmake -S . -B build `
+            -G "Visual Studio 17 2022" -A x64 `
+            -DSIMPLEHTTPCLIENT_BUILD_TESTS=ON `
+            -DSIMPLEHTTPCLIENT_INSTALL=OFF `
+            "-DCMAKE_TOOLCHAIN_FILE=$toolchain"
 
       - name: Build
         shell: bash
@@ -102,12 +106,28 @@ jobs:
           ctest --test-dir build -C Release --output-on-failure
           -R "^(HttpTransportIntegrationTest|IntegrationTest)$"
 
-      - name: Upload CTest logs on failure
+      - name: Expose Windows CMake diagnostics
+        if: failure() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $log = "build/CMakeFiles/CMakeConfigureLog.yaml"
+          if (Test-Path $log) {
+            Get-Content $log -Tail 25 | ForEach-Object {
+              Write-Host "::error::$_"
+            }
+          }
+
+      - name: Upload build and test logs on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: ctest-logs-${{ matrix.name }}
-          path: build/Testing/Temporary/LastTest.log
+          name: failure-logs-${{ matrix.name }}
+          path: |
+            build/Testing/Temporary/LastTest.log
+            build/CMakeFiles/CMakeConfigureLog.yaml
+            build/CMakeFiles/CMakeError.log
+            build/CMakeFiles/CMakeOutput.log
+            build/CMakeCache.txt
           if-no-files-found: ignore
 
   asan-ubsan:
@@ -127,7 +147,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            build-essential ninja-build pkg-config \
+            build-essential cmake ninja-build pkg-config \
             libssl-dev zlib1g-dev
 
       - name: Configure with ASan and UBSan

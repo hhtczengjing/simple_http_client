@@ -7,6 +7,7 @@
 
 #include "simple_http_client/address_list.h"
 #include <cstdlib>
+#include <cstring>
 #include <cassert>
 
 // Macro to disallow copy and assign
@@ -19,7 +20,7 @@ namespace net {
 namespace {
 
 char* do_strdup(const char* src) {
-#if defined(OS_WIN)
+#if defined(OS_WIN) || defined(_WIN32)
   return _strdup(src);
 #else
   return strdup(src);

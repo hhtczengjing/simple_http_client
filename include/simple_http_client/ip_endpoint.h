@@ -11,6 +11,7 @@
 
 #include <vector>
 #include <cstdint>
+#include <string>
 #include "net/base/net_export.h"
 #include "net/base/net_util.h"
 
