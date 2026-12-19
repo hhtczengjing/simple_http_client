@@ -94,55 +94,33 @@ set(CURL_USE_QUICHE OFF CACHE BOOL "" FORCE)               # Disable alternative
 set(CURL_USE_GSASL OFF CACHE BOOL "" FORCE)                # Disable simple auth
 set(CURL_USE_LIBSSH2 OFF CACHE BOOL "" FORCE)              # Disable libssh2 support
 
+# Find dependencies used by both curl and the tests at parent scope so their
+# imported targets are visible to every subdirectory.
+find_package(OpenSSL REQUIRED)
+find_package(Threads REQUIRED)
+
+# Keep curl's own transitive link interface intact: it records the platform
+# libraries (for example ws2_32, bcrypt and crypt32 on Windows) along with
+# OpenSSL and zlib.
 add_subdirectory(deps/curl EXCLUDE_FROM_ALL)
 
-# OpenSSL is required by the embedded curl configuration and by the TLS test
-# server support library.
-find_package(OpenSSL REQUIRED)
-
-# Find optional curl dependencies that curl's auto-detection may have found
-# These will be linked with curl if they're available
-set(minimal_libs OpenSSL::SSL OpenSSL::Crypto ZLIB::ZLIB)
-
-# On macOS, add necessary frameworks
-if(APPLE)
-    list(APPEND minimal_libs "-framework CoreFoundation" "-framework SystemConfiguration")
-endif()
-
-# Find and add libraries curl was compiled with
-# Use full paths since pkg-config might not give us proper targets
+# Some of curl's dependency find modules emit bare library names without a
+# search path. Propagate the pkg-config library directories so static consumers
+# can resolve them (notably for Homebrew-installed optional dependencies).
 find_package(PkgConfig QUIET)
-if(PkgConfig_FOUND)
-    pkg_check_modules(NGHTTP2_PKG QUIET libnghttp2)
-    pkg_check_modules(BROTLI_PKG QUIET libbrotlidec)
-    pkg_check_modules(ZSTD_PKG QUIET libzstd)
-    pkg_check_modules(LIBIDN2_PKG QUIET libidn2)
-endif()
+if(PkgConfig_FOUND AND TARGET libcurl_static)
+    foreach(_curl_pkg_module IN ITEMS libnghttp2 libbrotlidec libzstd libidn2)
+        pkg_check_modules(_curl_pkg QUIET "${_curl_pkg_module}")
+        if(_curl_pkg_FOUND)
+            list(APPEND _curl_pkg_library_dirs ${_curl_pkg_LIBRARY_DIRS})
+        endif()
+    endforeach()
 
-# Add libraries with their full paths
-if(NGHTTP2_PKG_FOUND)
-    list(APPEND minimal_libs "${NGHTTP2_PKG_LINK_LIBRARIES}")
-endif()
-if(BROTLI_PKG_FOUND)
-    list(APPEND minimal_libs "${BROTLI_PKG_LINK_LIBRARIES}")
-endif()
-if(ZSTD_PKG_FOUND)
-    list(APPEND minimal_libs "${ZSTD_PKG_LINK_LIBRARIES}")
-endif()
-if(LIBIDN2_PKG_FOUND)
-    list(APPEND minimal_libs "${LIBIDN2_PKG_LINK_LIBRARIES}")
-endif()
-
-# Try to find threads
-find_package(Threads QUIET)
-if(Threads_FOUND)
-    list(APPEND minimal_libs Threads::Threads)
-endif()
-
-# Apply to curl target
-if(TARGET libcurl_static)
-    set_target_properties(libcurl_static PROPERTIES INTERFACE_LINK_LIBRARIES "${minimal_libs}")
-    message(STATUS "Curl link libraries configured: ${minimal_libs}")
+    if(_curl_pkg_library_dirs)
+        list(REMOVE_DUPLICATES _curl_pkg_library_dirs)
+        set_property(TARGET libcurl_static APPEND PROPERTY
+            INTERFACE_LINK_DIRECTORIES "${_curl_pkg_library_dirs}")
+    endif()
 endif()
 
 # libuv options for static build without libuv's test suite

@@ -11,11 +11,6 @@
 #include <filesystem>
 #include <iostream>
 
-// OpenSSL support (optional)
-#if defined(LIBNETCLIENT_WITH_SSL) || defined(HAVE_OPENSSL)
-#include "openssl/ssl.h"
-#endif
-
 // Simple logging macros to replace nbase logging
 #define LOG_ERR(msg) std::cerr << "ERROR: " << msg
 #define LOG_WAR(msg) std::cerr << "WARN: " << msg
@@ -37,8 +32,10 @@ static size_t ReadOSFile(void *ptr, size_t size, size_t nmemb, void *userdata)
 		LOG_ERR("Invalid handle list\n");
 		return CURL_READFUNC_ABORT;
 	}
-	if (fread(ptr, 1, bytes_to_read, handle_list->front()) == bytes_to_read)
-		return bytes_to_read;
+	const size_t bytes_read =
+		fread(ptr, 1, bytes_to_read, handle_list->front());
+	if (bytes_read > 0)
+		return bytes_read;
 
 	const int error = errno;
 	FILE* file = handle_list->front();
@@ -84,9 +81,6 @@ CurlHttpRequestBase::~CurlHttpRequestBase()
 
 void CurlHttpRequestBase::AddHeaderField(const char *name, const char *value)
 {
-	if (strcmp(name, "Host") == 0)
-		cached_header_host_ = value;
-
 	std::string header_field;
 	header_field.append(name);
 	header_field.append(": ");
@@ -97,8 +91,6 @@ void CurlHttpRequestBase::AddHeaderField(const char *name, const char *value)
 void CurlHttpRequestBase::AddHeaderField(
 	const std::string &name, const std::string &value)
 {
-	if (name == "Host")
-		cached_header_host_ = value;
 	std::string header_field;
 	header_field.append(name);
 	header_field.append(": ");
@@ -378,124 +370,6 @@ static void ConfigProxy(CURL *easy_handle, const Proxy& proxy)
 	}
 }
 
-#if defined(LIBNETCLIENT_WITH_SSL) || defined(HAVE_OPENSSL)
-
-static int CallbackX509Verify(int ok, X509_STORE_CTX *ctx)
-{
-	int err = X509_STORE_CTX_get_error(ctx);
-	LOG_ERR("X509 verify error code: ") << err << "\n";
-	if (err == X509_V_ERR_CERT_HAS_EXPIRED)
-	{
-		LOG_ERR("Certificate has expired.\n");
-		return 1;
-	}
-	return ok;
-}
-
-#endif // LIBNETCLIENT_WITH_SSL || HAVE_OPENSSL
-
-#if defined(LIBNETCLIENT_WITH_SSL) || defined(HAVE_OPENSSL)
-
-static int CallbackCertVerify(X509_STORE_CTX *ctx, void* param)
-{
-	int valid = 0;
-#if(OPENSSL_VERSION_NUMBER >= 0x1010007fL)
-	X509 *cert = X509_STORE_CTX_get_current_cert(ctx);
-	if (cert == nullptr)
-	{
-		cert = X509_STORE_CTX_get0_cert(ctx);
-	}
-#else
-	X509 *cert = ctx->cert;
-#endif
-	// 	X509_STORE_CTX_set_verify_cb(ctx, &CallbackX509Verify);
-	// 	valid = X509_verify_cert(ctx);
-	// 	LOG_APP(L"####cert valid: {0}") << valid;
-
-
-	if (cert)
-	{
-		int len = 0;
-		char sub_name_value[1024] = { 0 };
-		char buf[256] = { 0 };
-		X509_NAME *sub_name = X509_get_subject_name(cert);
-		if (sub_name)
-		{
-			// 			LOG_APP(L"##########CallbackCertVerify_GetSubName");
-			// 			ZeroMemory(buf, 256);
-			// 			len = X509_NAME_get_text_by_NID(sub_name, NID_countryName, buf, 256);
-			// 			if (len > 0)
-			// 			{
-			// 				strcat_s(sub_name_value, 1024, "C=");
-			// 				strcat_s(sub_name_value, 1024, buf);
-			// 				strcat_s(sub_name_value, 1024, ", ");
-			// 			}
-			// 
-			// 			ZeroMemory(buf, 256);
-			// 			len = X509_NAME_get_text_by_NID(sub_name, NID_organizationName, buf, 256);
-			// 			if (len > 0)
-			// 			{
-			// 				strcat_s(sub_name_value, 1024, "O=");
-			// 				strcat_s(sub_name_value, 1024, buf);
-			// 				strcat_s(sub_name_value, 1024, ", ");
-			// 			}
-			// 
-			// 			ZeroMemory(buf, 256);
-			// 			len = X509_NAME_get_text_by_NID(sub_name, NID_organizationalUnitName, buf, 256);
-			// 			if (len > 0)
-			// 			{
-			// 				strcat_s(sub_name_value, 1024, "OU=");
-			// 				strcat_s(sub_name_value, 1024, buf);
-			// 				strcat_s(sub_name_value, 1024, ", ");
-			// 			}
-
-			memset(buf, 0, 256);
-			len = X509_NAME_get_text_by_NID(sub_name, NID_commonName, buf, 256);
-			if (len > 0)
-			{
-				// 				strcat_s(sub_name_value, 1024, "CN=");
-				// 				strcat_s(sub_name_value, 1024, buf);
-				std::string cn = (std::string)buf;
-				std::string host_flag;
-				if (param)
-					host_flag = (std::string)(char *)param;
-				else
-					host_flag = ".127.net";
-				if (cn.find(host_flag) != -1)
-				{
-					valid = 1;
-				}
-				else
-				{
-					//LOG_ERR(L"invalid cert. 2");
-				}
-			}
-		}
-		else
-		{
-			//LOG_ERR(L"invalid cert. 1");
-		}
-	}
-	else
-	{
-		//LOG_ERR(L"invalid cert. 0");
-	}
-	return valid;
-}
-
-static CURLcode SSLCtxFunc(CURL *curl, void *sslctx, void *param)
-{
-	if (curl) {
-// 		LOG_APP(L"##########");
-		SSL_CTX_set_cert_verify_callback((SSL_CTX *)sslctx, CallbackCertVerify, param);
-	}
-
-	/* all set to go */
-	return CURLE_OK;
-}
-
-#endif // LIBNETCLIENT_WITH_SSL || HAVE_OPENSSL
-
 bool CurlHttpRequestBase::OnEasyHandleCreated()
 {
 	// this method is not reenterable
@@ -509,7 +383,7 @@ bool CurlHttpRequestBase::OnEasyHandleCreated()
 	curl_easy_setopt(easy_handle_, CURLOPT_ERRORBUFFER, error_buffer_);
 	curl_easy_setopt(easy_handle_, CURLOPT_URL, url_.c_str());
 	curl_easy_setopt(easy_handle_, CURLOPT_HTTPHEADER, header_list_);
-	curl_easy_setopt(easy_handle_, CURLOPT_SSL_VERIFYPEER, false);
+	curl_easy_setopt(easy_handle_, CURLOPT_SSL_VERIFYPEER, 1L);
 	if (!ca_bundle_file_.empty()) {
 		curl_easy_setopt(easy_handle_, CURLOPT_CAINFO,
 						 ca_bundle_file_.c_str());
@@ -559,23 +433,6 @@ bool CurlHttpRequestBase::OnEasyHandleCreated()
 #else
 		curl_easy_setopt(easy_handle_, CURLOPT_SSL_VERIFYHOST, 2);
 #endif
-		// we don't verify the authenticity of the peer's certificate
-		curl_easy_setopt(easy_handle_, CURLOPT_SSL_VERIFYPEER, 0);
-		if (/*post_ && */cached_header_host_ == "nosup-hz1.127.net")
-		{
-			//if neither is not set to 0, curl will return 51 //ignore this 20170802
-			//CURLE_PEER_FAILED_VERIFICATION, /* 51 - peer's certificate or fingerprint wasn't verified fine */
-			curl_easy_setopt(easy_handle_, CURLOPT_SSL_VERIFYPEER, 1);
-			curl_easy_setopt(easy_handle_, CURLOPT_SSL_VERIFYHOST, 0);
-#if defined(LIBNETCLIENT_WITH_SSL) || defined(HAVE_OPENSSL)
-			curl_easy_setopt(easy_handle_, CURLOPT_SSL_CTX_FUNCTION, SSLCtxFunc);
-#endif
-			int index = (int)cached_header_host_.find(".");
-			if (index != -1)
-				cached_header_host_ = cached_header_host_.substr(index, cached_header_host_.size() - index + 1);
-
-			curl_easy_setopt(easy_handle_, CURLOPT_SSL_CTX_DATA, cached_header_host_.c_str());
-		}
 	}
 
 	ConfigProxy(easy_handle_, proxy_);

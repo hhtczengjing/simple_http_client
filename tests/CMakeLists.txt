@@ -89,6 +89,18 @@ else()
 endif()
 
 function(simplehttpclient_add_gtest target source)
+    set(options INTERNAL HTTP_SUPPORT)
+    set(one_value_args LABEL TIMEOUT)
+    cmake_parse_arguments(TEST_ARG
+        "${options}" "${one_value_args}" "" ${ARGN})
+
+    if(NOT TEST_ARG_LABEL)
+        set(TEST_ARG_LABEL "unit")
+    endif()
+    if(NOT TEST_ARG_TIMEOUT)
+        set(TEST_ARG_TIMEOUT 60)
+    endif()
+
     add_executable(${target} ${source})
     target_link_libraries(${target} PRIVATE
         simplehttpclient
@@ -98,6 +110,16 @@ function(simplehttpclient_add_gtest target source)
     target_include_directories(${target} PRIVATE ${CMAKE_SOURCE_DIR}/include)
     target_compile_features(${target} PRIVATE cxx_std_17)
 
+    if(TEST_ARG_INTERNAL)
+        target_include_directories(${target} PRIVATE
+            ${CMAKE_SOURCE_DIR}/include_internal
+            ${CMAKE_SOURCE_DIR}/include/internal
+        )
+    endif()
+    if(TEST_ARG_HTTP_SUPPORT)
+        target_link_libraries(${target} PRIVATE http_test_support)
+    endif()
+
     set(discover_args DISCOVERY_TIMEOUT 30)
     if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.18")
         list(APPEND discover_args DISCOVERY_MODE PRE_TEST)
@@ -106,8 +128,8 @@ function(simplehttpclient_add_gtest target source)
     gtest_discover_tests(${target}
         ${discover_args}
         PROPERTIES
-            LABELS "unit"
-            TIMEOUT 60
+            LABELS "${TEST_ARG_LABEL}"
+            TIMEOUT ${TEST_ARG_TIMEOUT}
     )
 endfunction()
 
@@ -116,3 +138,17 @@ simplehttpclient_add_gtest(simple_http_client_test unit/simple_http_client_test.
 simplehttpclient_add_gtest(error_handling_test unit/error_handling_test.cpp)
 simplehttpclient_add_gtest(network_util_test unit/network_util_test.cpp)
 simplehttpclient_add_gtest(api_coverage_test unit/api_coverage_test.cpp)
+simplehttpclient_add_gtest(io_buffer_test unit/io_buffer_test.cpp)
+simplehttpclient_add_gtest(address_list_test unit/address_list_test.cpp)
+simplehttpclient_add_gtest(net_errors_test unit/net_errors_test.cpp)
+simplehttpclient_add_gtest(file_util_test unit/file_util_test.cpp INTERNAL)
+simplehttpclient_add_gtest(http_operation_test unit/http_operation_test.cpp INTERNAL)
+simplehttpclient_add_gtest(curl_http_request_test unit/curl_http_request_test.cpp INTERNAL)
+simplehttpclient_add_gtest(http_task_runner_test unit/http_task_runner_test.cpp INTERNAL)
+simplehttpclient_add_gtest(libuv_message_loop_test unit/libuv_message_loop_test.cpp INTERNAL)
+simplehttpclient_add_gtest(http_trans_thread_test unit/http_trans_thread_test.cpp INTERNAL)
+simplehttpclient_add_gtest(curl_manager_integration_test curl_manager_integration_test.cpp
+    INTERNAL HTTP_SUPPORT LABEL integration TIMEOUT 120)
+simplehttpclient_add_gtest(http_callback_dispatcher_test unit/http_callback_dispatcher_test.cpp INTERNAL)
+simplehttpclient_add_gtest(http_api_loopback_test http_api_loopback_test.cpp
+    INTERNAL HTTP_SUPPORT LABEL integration TIMEOUT 120)

@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 #include <simple_http_client/simple_http_client.h>
 #include <simple_http_client/http_response.h>
+#include <simple_http_client/proxy.h>
 #include <string>
 #include <map>
 
@@ -389,6 +390,40 @@ TEST_F(APICoverageTest, HeadersWithMultipleValues) {
     } catch (...) {
         EXPECT_TRUE(true);
     }
+}
+
+TEST_F(APICoverageTest, DocumentationCompatibleResponseAccessors) {
+    HttpResponse response;
+    response.status_code = 204;
+    response.body = "body";
+    response.error_message = "error";
+    response.headers["X-Test"] = "value";
+
+    EXPECT_TRUE(response.IsSuccessful());
+    EXPECT_EQ(204, response.GetStatusCode());
+    EXPECT_EQ("body", response.GetBody());
+    EXPECT_EQ("error", response.GetError());
+    ASSERT_EQ(1u, response.GetHeaders().size());
+    EXPECT_EQ("value", response.GetHeaders().at("X-Test"));
+}
+
+TEST_F(APICoverageTest, ProxyStartsEmptyAndClearsAllFields) {
+    net::Proxy proxy;
+    EXPECT_TRUE(proxy.IsEmpty());
+
+    proxy.type = net::ProxyHttp11;
+    proxy.host = "127.0.0.1";
+    proxy.port = 8080;
+    proxy.user = "user";
+    proxy.pass = "pass";
+    EXPECT_FALSE(proxy.IsEmpty());
+
+    proxy.Clear();
+    EXPECT_TRUE(proxy.IsEmpty());
+    EXPECT_EQ(0, proxy.port);
+    EXPECT_TRUE(proxy.host.empty());
+    EXPECT_TRUE(proxy.user.empty());
+    EXPECT_TRUE(proxy.pass.empty());
 }
 
 } // namespace

@@ -49,7 +49,7 @@ protected:
 	long low_speed_limit_;
 	long low_speed_time_;
 
-private:
+protected:
 	friend class CurlNetworkSessionManager;
 
 	// Whether the session has been done by Curl
@@ -65,6 +65,7 @@ private:
 	bool CreateCurlEasyHandle();
 	void DestroyCurlEasyHandle();
 
+private:
 	// Prevent copying
 	CurlNetworkSession(const CurlNetworkSession&) = delete;
 	CurlNetworkSession& operator=(const CurlNetworkSession&) = delete;

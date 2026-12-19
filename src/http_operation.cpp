@@ -35,6 +35,10 @@ std::map<std::string, std::string> ParseRawResponseHeaders(
 
         size_t name_begin = 0;
         size_t name_end = colon;
+        while (name_begin < name_end &&
+               (line[name_begin] == ' ' || line[name_begin] == '\t')) {
+            ++name_begin;
+        }
         while (name_end > name_begin &&
                (line[name_end - 1] == ' ' || line[name_end - 1] == '\t')) {
             --name_end;
