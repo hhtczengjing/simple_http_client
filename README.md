@@ -152,6 +152,25 @@ simple_http_client::SetLogger(logger);
 
 查看 [自定义日志](docs/CUSTOM_LOGGING.md) 了解 spdlog、glog 和其他框架的集成示例。
 
+## 运行测试
+
+测试使用 GoogleTest/GoogleMock 和 CTest。若系统未安装 GTest，CMake 会自动下载固定版本的 GoogleTest。
+
+```bash
+cmake -S . -B build -DSIMPLEHTTPCLIENT_BUILD_TESTS=ON
+cmake --build build --parallel
+ctest --test-dir build -C Release --output-on-failure -LE external
+```
+
+测试标签：
+
+- `unit`：GoogleTest 单元测试
+- `integration`：本地 loopback HTTP/HTTPS 集成测试
+- `smoke`：基础冒烟测试
+- `external`：依赖公共互联网服务的示例测试，默认 CI 不运行
+
+如需生成覆盖率报告，可在配置时添加 `-DSIMPLEHTTPCLIENT_ENABLE_COVERAGE=ON`（需要 GCC/Clang 和 `gcovr`）。
+
 ## 系统要求
 
 - CMake >= 3.16

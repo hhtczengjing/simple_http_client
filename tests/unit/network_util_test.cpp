@@ -27,15 +27,25 @@ protected:
 
 TEST_F(NetworkUtilTest, IPEndPointConstruction) {
     IPEndPoint endpoint;
-    // Should be default constructed
-    EXPECT_TRUE(true);
+    EXPECT_TRUE(endpoint.address().empty());
+    EXPECT_EQ(0, endpoint.port());
 }
 
 TEST_F(NetworkUtilTest, IPEndPointToString) {
-    IPEndPoint endpoint;
-    std::string str = endpoint.ToString();
-    // Should produce a string representation (may be empty depending on implementation)
-    EXPECT_TRUE(true);  // Just verify no crash occurs
+    IPEndPoint empty;
+    EXPECT_TRUE(empty.ToString().empty());
+
+    const IPAddressNumber loopback{127, 0, 0, 1};
+    IPEndPoint ipv4(loopback, 8080);
+    EXPECT_EQ(AF_INET, ipv4.GetFamily());
+    EXPECT_EQ(8080, ipv4.port());
+    EXPECT_EQ("127.0.0.1:8080", ipv4.ToString());
+
+    const IPAddressNumber ipv6_loopback{
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+    IPEndPoint ipv6(ipv6_loopback, 443);
+    EXPECT_EQ(AF_INET6, ipv6.GetFamily());
+    EXPECT_EQ("[::1]:443", ipv6.ToString());
 }
 
 // ============================================================================
@@ -44,15 +54,21 @@ TEST_F(NetworkUtilTest, IPEndPointToString) {
 
 TEST_F(NetworkUtilTest, AddressListConstruction) {
     AddressList list;
-    // Should be default constructed
-    EXPECT_TRUE(true);
+    EXPECT_EQ(nullptr, list.head());
+
+    const IPAddressNumber loopback{127, 0, 0, 1};
+    AddressList populated = AddressList::CreateFromIPAddress(loopback, 8080);
+    ASSERT_NE(nullptr, populated.head());
+    EXPECT_EQ(AF_INET, populated.head()->ai_family);
+    EXPECT_EQ(8080, populated.GetPort());
 }
 
 TEST_F(NetworkUtilTest, AddressListCopyConstruction) {
-    AddressList list1;
+    const IPAddressNumber loopback{127, 0, 0, 1};
+    AddressList list1 = AddressList::CreateFromIPAddress(loopback, 8080);
     AddressList list2(list1);
-    // Should be copy constructed
-    EXPECT_TRUE(true);
+    EXPECT_EQ(list1.head(), list2.head());
+    EXPECT_EQ(8080, list2.GetPort());
 }
 
 // ============================================================================

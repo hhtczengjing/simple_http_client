@@ -159,7 +159,7 @@ REM Test
 if "%BUILD_TESTS%"=="ON" (
     echo.
     echo %YELLOW%Running tests...%NC%
-    ctest --output-on-failure -C %BUILD_TYPE% || (
+    ctest --output-on-failure -C %BUILD_TYPE% -LE external || (
         echo %YELLOW%Some tests failed%NC%
     )
 )
@@ -177,7 +177,7 @@ echo %GREEN%Build finished.%NC%
 echo.
 echo Next steps:
 if "%INSTALL%"!="ON" (
-    echo   - Run tests:   cd build ^&^& ctest -C %BUILD_TYPE%
+    echo   - Run tests:   cd build ^&^& ctest -C %BUILD_TYPE% -LE external
     echo   - Install:     cmake --install build --config %BUILD_TYPE%
 )
 echo   - Visual Studio: build\simplehttpclient.sln

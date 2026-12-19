@@ -52,6 +52,14 @@ target_link_libraries(simplehttpclient
 
 target_compile_features(simplehttpclient PUBLIC cxx_std_17)
 
+if(SIMPLEHTTPCLIENT_ENABLE_COVERAGE)
+    if(NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        message(FATAL_ERROR "Coverage instrumentation requires GCC or Clang")
+    endif()
+    target_compile_options(simplehttpclient PUBLIC --coverage -O0 -g)
+    target_link_options(simplehttpclient PUBLIC --coverage)
+endif()
+
 if(MSVC)
     target_compile_options(simplehttpclient PRIVATE /W4)
 else()

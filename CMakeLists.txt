@@ -16,6 +16,7 @@ option(SIMPLEHTTPCLIENT_SHARED_LIBS "Build shared libraries instead of static" O
 option(SIMPLEHTTPCLIENT_BUILD_TESTS "Build unit tests" ON)
 option(SIMPLEHTTPCLIENT_INSTALL "Install targets" ON)
 option(ENABLE_SANITIZER "Enable AddressSanitizer/ThreadSanitizer (OFF, ADDRESS, MEMORY, THREAD, UNDEFINED)" OFF)
+option(SIMPLEHTTPCLIENT_ENABLE_COVERAGE "Instrument the library and tests for coverage reporting" OFF)
 
 # Set default build type
 if(NOT CMAKE_BUILD_TYPE)

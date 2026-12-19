@@ -75,9 +75,8 @@ bool IPEndPoint::ToSockAddr(struct sockaddr* address,
       break;
     }
     default: {
-      // "Bad IP address";
-      assert(false);
-      break;
+      // Invalid or empty address.
+      return false;
     }
   }
   return true;
@@ -108,9 +107,8 @@ bool IPEndPoint::FromSockAddr(const struct sockaddr* address,
       break;
     }
     default: {
-		// "Bad IP address";
-		assert(false);
-		break;
+      // Unsupported address family.
+      return false;
     }
   }
   return true;

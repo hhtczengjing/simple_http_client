@@ -234,7 +234,7 @@ echo -e "${GREEN}Build completed successfully!${NC}"
 if [ "$BUILD_TESTS" = "ON" ]; then
     echo ""
     echo -e "${YELLOW}Running tests...${NC}"
-    ctest --output-on-failure -j $NUM_JOBS || echo -e "${YELLOW}Some tests failed${NC}"
+    ctest --output-on-failure -j $NUM_JOBS -LE external || echo -e "${YELLOW}Some tests failed${NC}"
 fi
 
 # Install
@@ -250,7 +250,7 @@ echo -e "${GREEN}Build finished.${NC}"
 echo ""
 echo "Next steps:"
 if [ "$INSTALL" != "ON" ]; then
-    echo "  - Run tests:   cd build && ctest"
+    echo "  - Run tests:   cd build && ctest -LE external"
     echo "  - Install:     sudo cmake --install build"
 fi
 echo "  - Help:        ./scripts/build-linux.sh --help"

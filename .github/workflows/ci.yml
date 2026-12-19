@@ -99,13 +99,13 @@ jobs:
         shell: bash
         run: cmake --build build --config Release --parallel
 
-      - name: Run deterministic integration tests
+      - name: Run unit and integration tests
         shell: bash
         env:
           ASAN_OPTIONS: detect_leaks=0
         run: >
           ctest --test-dir build -C Release --output-on-failure
-          -R "^(HttpTransportIntegrationTest|IntegrationTest)$"
+          -LE "^external$" --no-tests=error
 
       - name: Expose Windows CMake diagnostics
         if: failure() && runner.os == 'Windows'
@@ -182,3 +182,62 @@ jobs:
             build-asan/Testing/Temporary/LastTest.log
             build-asan/tests/Testing/Temporary/LastTest.log
           if-no-files-found: ignore
+
+  coverage:
+    name: linux-coverage
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Fetch curl and libuv sources
+        shell: bash
+        run: bash scripts/fetch-dependencies.sh
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential cmake ninja-build pkg-config gcovr \
+            libssl-dev zlib1g-dev
+
+      - name: Configure with coverage instrumentation
+        shell: bash
+        run: >
+          cmake -S . -B build-coverage -G Ninja
+          -DCMAKE_BUILD_TYPE=Debug
+          -DSIMPLEHTTPCLIENT_BUILD_TESTS=ON
+          -DSIMPLEHTTPCLIENT_INSTALL=OFF
+          -DSIMPLEHTTPCLIENT_ENABLE_COVERAGE=ON
+
+      - name: Build
+        shell: bash
+        run: cmake --build build-coverage --parallel
+
+      - name: Run unit and integration tests
+        shell: bash
+        run: >
+          ctest --test-dir build-coverage --output-on-failure
+          -LE "^external$" --no-tests=error
+
+      - name: Generate coverage report
+        shell: bash
+        run: |
+          mkdir -p coverage-report
+          gcovr --root . \
+            --filter 'src/' \
+            --filter 'include/simple_http_client/' \
+            --xml coverage-report/coverage.xml
+          gcovr --root . \
+            --filter 'src/' \
+            --filter 'include/simple_http_client/' \
+            --html-details --output coverage-report/index.html
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage-report/
+          if-no-files-found: error
