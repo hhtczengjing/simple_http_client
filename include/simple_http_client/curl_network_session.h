@@ -25,6 +25,8 @@ public:
 	// Called immediately after the easy handle created
 	// You can do `curl_easy_setopt` work as you like,
 	// such as setting url, setting cookies, etc.
+	CURLcode curl_result() const { return result_; }
+
 	virtual bool OnEasyHandleCreated() { return true; }
 	// Called after the session is finished successfully.
 	virtual void OnTransferDone() {}

@@ -1,129 +1,113 @@
 //
 // Internal Synchronous HTTP Request Implementation
+//
 
-#include "../include_internal/http_request_sync.h"
+#include "http_request_sync.h"
+#include "http_operation.h"
+#include "http_trans_thread.h"
+
 #include <simple_http_client/curl_http_request.h>
-#include <simple_http_client/libuv_message_loop.h>
-#include <simple_http_client/session_manager.h>
+#include <simple_http_client/simple_http_client.h>
 
-#include <curl/curl.h>
-#include <sstream>
+#include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <limits>
+#include <memory>
+#include <mutex>
 
 namespace simple_http_client {
 
-// Forward declaration for timeout value
-extern long g_timeout_ms;
+extern std::atomic<long> g_timeout_ms;
 
-// Helper function to URL-encode parameters
-static std::string UrlEncode(const std::string& str) {
-    std::string result;
-    CURL* curl = curl_easy_init();
-    if (curl) {
-        char* encoded = curl_easy_escape(curl, str.c_str(), str.length());
-        if (encoded) {
-            result = encoded;
-            curl_free(encoded);
-        }
-        curl_easy_cleanup(curl);
-    }
-    return result;
-}
-
-// Helper function to encode form parameters
-static std::string EncodeFormParams(const std::map<std::string, std::string>& params) {
-    std::ostringstream oss;
-    bool first = true;
-
-    for (const auto& param : params) {
-        if (!first) oss << "&";
-        oss << UrlEncode(param.first) << "=" << UrlEncode(param.second);
-        first = false;
-    }
-
-    return oss.str();
-}
-
-HttpRequestSync::HttpRequestSync()
-    : response_(), mutex_(), cv_(), completed_(false) {
-}
-
-// Execute request synchronously
 HttpRequestSync::Response HttpRequestSync::Execute(
     const std::string& url,
     const std::map<std::string, std::string>* headers,
     const std::map<std::string, std::string>* params,
     bool is_post,
     const std::string* save_path) {
+    (void)save_path; // Streaming downloads are handled by CurlHttpRequest.
 
-    // Create message loop for this thread
-    auto message_loop = std::make_shared<net::LibuvMessagePump>();
+    Response result;
+    auto state = std::make_shared<HttpOperationState>();
 
-    // Create session manager
-    auto session_manager = net::CreateSessionManager(message_loop);
-    session_manager->Initialize();
+    try {
+        auto request = std::make_shared<net::CurlHttpRequest>(
+            url,
+            [state](const std::shared_ptr<std::string>& content,
+                    bool succeeded,
+                    int code) {
+                CompleteHttpOperation(state, content, succeeded, code);
+            },
+            nullptr,
+            nullptr,
+            nullptr,
+            is_post);
+        state->request = request;
 
-    // Create HTTP request
-    auto request = std::make_shared<net::CurlHttpRequest>(
-        url,
-        [this](const std::shared_ptr<std::string>& content, bool error, int code) {
-            this->OnRequestComplete(content, error, code);
-        },
-        nullptr, // progress callback
-        nullptr, // speed callback
-        nullptr, // transfer callback
-        is_post
-    );
-
-    // Add headers if provided
-    if (headers) {
-        for (const auto& header : *headers) {
-            request->AddHeaderField(header.first, header.second);
+        if (headers != nullptr) {
+            for (const auto& header : *headers)
+                request->AddHeaderField(header.first, header.second);
         }
-    }
-
-    // Add form parameters if POST
-    if (is_post && params) {
-        for (const auto& param : *params) {
-            request->AddForm(param.first.c_str(), param.second.c_str());
+        if (is_post && params != nullptr) {
+            const std::string body = EncodeFormRequestBody(*params);
+            request->SetPostFields(body.data(), body.size());
         }
+
+        const long timeout_ms =
+            g_timeout_ms.load(std::memory_order_relaxed);
+        request->SetTimeout(timeout_ms);
+        request->SetCaBundleFile(SimpleHttpClient::GetCaBundleFile());
+
+        if (!net::HttpTransThread::GetInstance().AddSession(request)) {
+            result.error_message = "HTTP transport unavailable";
+            result.curl_code = CURLE_FAILED_INIT;
+            return result;
+        }
+
+        auto wait_duration = std::chrono::milliseconds(35000);
+        if (timeout_ms > 0) {
+            const long long timeout = static_cast<long long>(timeout_ms);
+            const long long grace = 5000;
+            const long long maximum = 24LL * 60 * 60 * 1000;
+            wait_duration = std::chrono::milliseconds(
+                std::min(maximum, timeout > maximum - grace
+                                      ? maximum
+                                      : timeout + grace));
+        }
+
+        bool completed = false;
+        {
+            std::unique_lock<std::mutex> lock(state->mutex);
+            state->cv.wait_for(lock, wait_duration, [&state]() {
+                return state->completed;
+            });
+            completed = state->completed;
+            if (completed) {
+                result.status_code = state->response.status_code;
+                result.body = state->response.body;
+                result.headers = state->response.headers;
+                result.error_message = state->response.error_message;
+                result.completed = true;
+                result.curl_code = request->curl_result();
+            }
+        }
+
+        if (!completed) {
+            result.error_message = "Request timeout";
+            result.curl_code = CURLE_OPERATION_TIMEDOUT;
+            // The operation state is independently owned by the request's
+            // completion callback, so a late completion cannot touch this
+            // stack object. Cancellation is best-effort and asynchronous.
+            net::HttpTransThread::GetInstance().RemoveSession(request);
+        }
+    } catch (const std::exception& error) {
+        result.error_message = error.what();
+    } catch (...) {
+        result.error_message = "Unknown error during HTTP request";
     }
 
-    // Set timeout
-    request->SetTimeout(g_timeout_ms);
-
-    // Add session to manager for processing
-    session_manager->AddSession(request);
-
-    // Wait for completion with timeout
-    std::unique_lock<std::mutex> lock(mutex_);
-    if (!cv_.wait_for(lock, std::chrono::milliseconds(g_timeout_ms + 5000),
-                     [this]() { return completed_; })) {
-        response_.error_message = "Request timeout";
-    }
-
-    session_manager->Shutdown();
-    return response_;
-}
-
-// Callback when request completes
-void HttpRequestSync::OnRequestComplete(const std::shared_ptr<std::string>& content,
-                      bool error, int code) {
-    std::unique_lock<std::mutex> lock(mutex_);
-
-    response_.status_code = code;
-    response_.curl_code = static_cast<CURLcode>(code);
-
-    if (content) {
-        response_.body = *content;
-    }
-
-    if (error) {
-        response_.error_message = "HTTP request failed with code: " + std::to_string(code);
-    }
-
-    completed_ = true;
-    cv_.notify_one();
+    return result;
 }
 
 } // namespace simple_http_client

@@ -59,6 +59,8 @@ public:
 	void SetProxy(const Proxy &proxy);
 	// Set the transfer timeout in milliseconds.
 	void SetTimeout(long timeout_ms);
+	// Optional PEM CA bundle used for HTTPS certificate verification.
+	void SetCaBundleFile(const std::string& ca_file);
 	void SetLowSpeed(long low_speed_limit, long low_speed_time);
 	void SetIPResolve(int version); //0: default, resolves addresses to all IP versions that your system allows,1:IPv4 2:IPv6
 protected:
@@ -86,6 +88,7 @@ protected:
 	std::list<FILE *> upload_file_handles_;
 	char error_buffer_[CURL_ERROR_SIZE];
 	std::string cached_header_host_;
+	std::string ca_bundle_file_;
 };
 
 } // namespace net

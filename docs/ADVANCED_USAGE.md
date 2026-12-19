@@ -2,7 +2,7 @@
 
 ## 异步请求
 
-Simple HTTP Client 支持使用 libuv 线程池的非阻塞异步请求。
+Simple HTTP Client 使用专用 libuv HTTP 事件线程处理异步请求，并在独立回调线程执行用户回调。回调不运行在 curl I/O 线程，也不保证运行在提交请求的线程。
 
 ### 简单异步 GET 请求
 

@@ -4,449 +4,642 @@
 // 2014/1/27
 //
 // Curl network session manager for Windows & Posix platforms based on libuv
-// The manager MUST running on a UvMessageLoop based thread
 
 #include "simple_http_client/curl_network_session_manager_uv.h"
-#include "simple_http_client/libuv_message_loop.h"
+
+#include "http_task_runner.h"
+
 #include <algorithm>
+#include <chrono>
 #include <iostream>
-
-// Simple logging macros to replace nbase logging
-#define LOG_ERR(msg) std::cerr << "ERROR: " << msg
-#define LOG_WAR(msg) std::cerr << "WARN: " << msg
-#define LOG_INFO(msg) std::cout << "INFO: " << msg
-#define LOG_DEB(msg) std::cout << "DEBUG: " << msg
-
-
+#include <utility>
 
 namespace net
 {
 
-// Define WSA_MAXIMUM_WAIT_EVENTS if not available on this platform
-#ifndef WSA_MAXIMUM_WAIT_EVENTS
-const size_t kMaxSockets = 64;  // Default max sockets for non-Windows platforms
-#else
-const size_t kMaxSockets = WSA_MAXIMUM_WAIT_EVENTS;
-#endif
-const long kDefaultTimeout = 1000;
+const size_t kMaxSessions = 64;
 
-struct CurlNetworkSessionManager::CurlWatcher :
-	public net::LibuvMessagePump::Watcher
+struct CurlNetworkSessionManager::CurlWatcher
+    : public LibuvMessagePump::Watcher
 {
-	CurlWatcher(CurlNetworkSessionManager* manager,
-				CurlNetworkSession *session,
-				int socket)
-				: net::LibuvMessagePump::Watcher(socket, true),
-		  session_(session->shared_from_this()),
-		  manager_(manager) {}
+    CurlWatcher(CurlNetworkSessionManager* manager, curl_socket_t socket)
+        : LibuvMessagePump::Watcher(static_cast<int>(socket), true),
+          manager_(manager),
+          manager_ref_(manager->shared_from_this()),
+          socket_(socket)
+    {
+    }
 
-	void OnNotification(int fd, net::LibuvMessagePump::Event events, bool error)
-	{
-		manager_->OnSocketEvent(session_, fd, (long)events, error);
-	}
+    void OnNotification(int fd, LibuvMessagePump::Event events,
+                        bool error) override
+    {
+        (void)fd;
+        if (manager_ != nullptr) {
+            // A socket may belong to an internal libcurl easy handle, so
+            // there is not always an application session to pass here. The
+            // multi handle resolves the affected transfer itself.
+            manager_->OnSocketEvent(nullptr, socket_,
+                                    static_cast<long>(events), error ? 1 : 0);
+        }
+    }
 
-	void OnBeingDestroyed()
-	{
-		if (--session_->num_active_watchers_ == 0) {
-			manager_->DoCheckSessionOrRemoveSafely(session_);
-		}
-	}
+    void OnBeingDestroyed() override
+    {
+        if (manager_ != nullptr)
+            manager_->OnWatcherDestroyed(this);
+        // Break the manager <-> watcher reference cycle after the callback.
+        manager_ref_.reset();
+    }
 
-	~CurlWatcher()
-	{
-
-	}
-	SessionScopedRefPtr session_;
-	CurlNetworkSessionManager *manager_;
+    CurlNetworkSessionManager* manager_;
+    std::shared_ptr<CurlNetworkSessionManager> manager_ref_;
+    curl_socket_t socket_;
 };
 
 CurlNetworkSessionManager::CurlNetworkSessionManager(
-	const std::shared_ptr<void>& message_loop) : initialized_(false),
-	still_running_(0), message_loop_(nullptr)
+    const std::shared_ptr<void>& message_loop)
+    : CurlNetworkSessionManager(std::make_shared<HttpTaskRunner>())
 {
-	//DCHECK(message_loop_ != nullptr);
-	// Message loop not used in this simplified implementation
+    (void)message_loop;
+    owns_runner_ = true;
+    runner_->Start();
 }
 
-void CurlNetworkSessionManager::DoInit()
+CurlNetworkSessionManager::CurlNetworkSessionManager(
+    std::shared_ptr<HttpTaskRunner> runner)
+    : runner_(std::move(runner)),
+      pump_(std::make_unique<LibuvMessagePump>(runner_)),
+      shutdown_future_(shutdown_promise_.get_future().share())
 {
-	// Ensure we are running on a UvMessageLoop
-	//DCHECK(nbase::MessageLoop::current()->ToUvMessageLoop());
-
-	// Multi-threading Issues:
-	// The first basic rule is that you must never simultaneously share a
-	// libcurl handle (be it easy or multi or whatever) between multiple
-	// threads. Only use one handle in one thread at any time. You can pass the
-	// handles around among threads, but you must never use a single handle from
-	// more than one thread at any given time.
-	// See below:
-	// http://curl.haxx.se/libcurl/c/libcurl-tutorial.html
-
-	multi_handle_ = curl_multi_init();
-	if (multi_handle_ != nullptr) {
-		curl_multi_setopt(multi_handle_,
-						  CURLMOPT_SOCKETFUNCTION,
-						  CurlSocketEventCB);
-		curl_multi_setopt(multi_handle_, CURLMOPT_SOCKETDATA, this);
-		curl_multi_setopt(multi_handle_, CURLMOPT_TIMERFUNCTION, CurlTimerCB);
-		curl_multi_setopt(multi_handle_, CURLMOPT_TIMERDATA, this);
-		//curl_multi_setopt(multi_handle_, CURLMOPT_PIPELINING, 0);
-		curl_multi_setopt(multi_handle_,
-						  CURLMOPT_MAX_TOTAL_CONNECTIONS,
-						  kMaxSockets-1);
-	}
-
-	initialized_ = true;
 }
 
 CurlNetworkSessionManager::~CurlNetworkSessionManager()
 {
-	std::for_each(
-		sessions_.begin(), sessions_.end(), [&](SessionScopedRefPtr session) {
-		curl_multi_remove_handle(multi_handle_, session->easy_handle_);
-		session->DestroyCurlEasyHandle();
-	});
-	sessions_.clear();
-	if (multi_handle_ != nullptr) {
-		curl_multi_cleanup(multi_handle_);
-	}
+    if (!shutdown_complete_ && runner_ && !runner_->shutting_down()) {
+        if (runner_->BelongsToCurrentThread()) {
+            BeginShutdownOnLoop();
+        } else {
+            Shutdown();
+        }
+    }
+    if (owns_runner_ && runner_)
+        runner_->StopAndJoin();
+}
+
+bool CurlNetworkSessionManager::Initialize()
+{
+    if (ready_.load(std::memory_order_acquire))
+        return true;
+    if (!runner_)
+        return false;
+
+    if (runner_->BelongsToCurrentThread())
+        return InitializeOnLoop();
+
+    std::promise<bool> result;
+    auto future = result.get_future();
+    if (!runner_->PostTask([this, &result]() {
+            const bool ok = InitializeOnLoop();
+            result.set_value(ok);
+        })) {
+        return false;
+    }
+    return future.get();
+}
+
+bool CurlNetworkSessionManager::InitializeOnLoop()
+{
+    if (multi_handle_ != nullptr) {
+        initialized_ = true;
+        ready_.store(true, std::memory_order_release);
+        return true;
+    }
+    if (shutting_down_ || !runner_ || runner_->loop() == nullptr)
+        return false;
+
+    multi_handle_ = curl_multi_init();
+    if (multi_handle_ == nullptr) {
+        initialized_ = false;
+        ready_.store(false, std::memory_order_release);
+        return false;
+    }
+
+    curl_multi_setopt(multi_handle_, CURLMOPT_SOCKETFUNCTION,
+                      &CurlSocketEventCB);
+    curl_multi_setopt(multi_handle_, CURLMOPT_SOCKETDATA, this);
+    curl_multi_setopt(multi_handle_, CURLMOPT_TIMERFUNCTION,
+                      &CurlTimerCB);
+    curl_multi_setopt(multi_handle_, CURLMOPT_TIMERDATA, this);
+    curl_multi_setopt(multi_handle_, CURLMOPT_MAX_TOTAL_CONNECTIONS,
+                      static_cast<long>(kMaxSessions - 1));
+
+    initialized_ = true;
+    ready_.store(true, std::memory_order_release);
+    return true;
+}
+
+void CurlNetworkSessionManager::DoInit()
+{
+    InitializeOnLoop();
 }
 
 void CurlNetworkSessionManager::ConfigureSession(
-	CURL *easy_handle, CurlNetworkSession *session)
-{	
-#ifndef NDEBUG
-	curl_easy_setopt(easy_handle, CURLOPT_VERBOSE, 1L);
-#else
-	curl_easy_setopt(easy_handle, CURLOPT_VERBOSE, 0L);
-#endif
-	curl_easy_setopt(easy_handle, CURLOPT_PRIVATE, session);
+    CURL *easy_handle, CurlNetworkSession *session)
+{
+    curl_easy_setopt(easy_handle, CURLOPT_VERBOSE, 0L);
+    curl_easy_setopt(easy_handle, CURLOPT_PRIVATE, session);
 }
 
-void CurlNetworkSessionManager::AddSession(const SessionScopedRefPtr &session)
+void CurlNetworkSessionManager::AddSession(
+    const SessionScopedRefPtr &session)
 {
-	//	DCHECK(session);
-	//	DCHECK(initialized_);
-	//	DCHECK(message_loop_ != nullptr);
+    if (!session || shutting_down_)
+        return;
 
-	if (!session || session->easy_handle_) {
-		std::cerr << "WARNING: Session is NULL or already managed\n";
-		return;
-	}
+    if (!ready_.load(std::memory_order_acquire) && !Initialize()) {
+        if (runner_ && runner_->BelongsToCurrentThread()) {
+            FailSessionWithoutHandle(session, CURLE_FAILED_INIT);
+        } else if (runner_) {
+            runner_->PostTask([this, session]() {
+                FailSessionWithoutHandle(session, CURLE_FAILED_INIT);
+            });
+        }
+        return;
+    }
 
-	// Message loop not available in this implementation
-	// Directly call DoAddSession instead
-	DoAddSession(session);
+    if (runner_->BelongsToCurrentThread()) {
+        DoAddSession(session);
+    } else {
+        runner_->PostTask([this, session]() { DoAddSession(session); });
+    }
+}
+
+void CurlNetworkSessionManager::FailSessionWithoutHandle(
+    const SessionScopedRefPtr& session, CURLcode result)
+{
+    if (!session || session->easy_handle_ != nullptr)
+        return;
+
+    session->result_ = result;
+    session->transfer_done_ = true;
+    try {
+        session->OnError();
+        session->OnEasyHandleDestroyed();
+    } catch (...) {
+    }
 }
 
 void CurlNetworkSessionManager::DoAddSession(
-	const SessionScopedRefPtr &session)
+    const SessionScopedRefPtr &session)
 {
-	//	DCHECK(message_loop_->BelongsToCurrentThread());
-	//	DCHECK(session != nullptr);
-	//	DCHECK(session->easy_handle_ == nullptr);
+    if (!session || !multi_handle_ || shutting_down_)
+        return;
 
-	if (session == nullptr || !multi_handle_)
-		return;
+    if (!session->CreateCurlEasyHandle()) {
+        session->result_ = CURLE_FAILED_INIT;
+        try {
+            session->OnError();
+        } catch (...) {
+        }
+        if (session->easy_handle_ != nullptr) {
+            session->DestroyCurlEasyHandle();
+        } else {
+            FailSessionWithoutHandle(session, CURLE_FAILED_INIT);
+        }
+        return;
+    }
 
-	if (!session->CreateCurlEasyHandle()) {
-		session->OnError();
-		return;
-	}
+    ConfigureSession(session->easy_handle_, session.get());
+    session->transfer_done_ = false;
+    pending_sessions_.push_back(session);
+    session->OnRegistered();
+    StartNextSession();
+}
 
-	// We will overwrite the following options even modified by the session
-	ConfigureSession(session->easy_handle_, session.get());
+void CurlNetworkSessionManager::RemoveSession(
+    CurlNetworkSession *session)
+{
+    if (session == nullptr)
+        return;
+    try {
+        RemoveSession(session->shared_from_this());
+    } catch (const std::bad_weak_ptr&) {
+        // The session must be owned by shared_ptr while managed.
+    }
+}
 
-	pending_sessions_.push_back(session);
-	session->OnRegistered();
+void CurlNetworkSessionManager::RemoveSession(
+    const SessionScopedRefPtr &session)
+{
+    if (!session || shutting_down_)
+        return;
 
-	StartNextSession();
+    if (runner_->BelongsToCurrentThread()) {
+        DoRemoveSession(session);
+    } else {
+        runner_->PostTask([this, session]() { DoRemoveSession(session); });
+    }
+}
+
+void CurlNetworkSessionManager::DoRemoveSession(
+    const SessionScopedRefPtr &session)
+{
+    if (!session || shutting_down_)
+        return;
+
+    if (finalizing_.count(session.get()) != 0)
+        return;
+
+    bool found = false;
+    for (const auto& pending : pending_sessions_) {
+        if (pending == session) {
+            found = true;
+            break;
+        }
+    }
+    if (sessions_.find(session) != sessions_.end())
+        found = true;
+
+    if (found)
+        ScheduleFinalization(session, CURLE_ABORTED_BY_CALLBACK);
 }
 
 void CurlNetworkSessionManager::StartNextSession()
 {
-	// Message loop not available in this implementation
-	// Directly call DoStartNextSession instead
-	DoStartNextSession();
+    if (shutting_down_)
+        return;
+    if (runner_->BelongsToCurrentThread()) {
+        DoStartNextSession();
+    } else {
+        runner_->PostTask([this]() { DoStartNextSession(); });
+    }
 }
 
 void CurlNetworkSessionManager::DoStartNextSession()
 {
-	if (sessions_.size() >= kMaxSockets-1)
-		return;
+    if (shutting_down_ || multi_handle_ == nullptr)
+        return;
+    if (sessions_.size() >= kMaxSessions - 1)
+        return;
+    if (pending_sessions_.empty())
+        return;
 
-	if (pending_sessions_.empty())
-		return;
+    SessionScopedRefPtr session = pending_sessions_.front();
+    pending_sessions_.pop_front();
+    sessions_.insert(session);
 
-	SessionScopedRefPtr session = *pending_sessions_.begin();
-	sessions_.insert(session);
-	pending_sessions_.erase(pending_sessions_.begin());
-
-	CURLMcode rc = curl_multi_add_handle(multi_handle_, session->easy_handle_);
-
-	if (CURLM_OK != rc) {
-		LOG_ERR(L"Add easy handle failed{0}") << rc;
-		DoRemoveSession(session.get());
-		return;
-	}
-
-	// Note that the add_handle() will set a time-out to trigger
-	// very soon so that the necessary socket_action() call will be called by
-	// this app
+    const CURLMcode rc = curl_multi_add_handle(multi_handle_,
+                                               session->easy_handle_);
+    if (rc != CURLM_OK) {
+        std::cerr << "ERROR: curl_multi_add_handle failed: "
+                  << static_cast<int>(rc) << "\n";
+        ScheduleFinalization(session, CURLE_FAILED_INIT);
+        return;
+    }
 }
 
-void CurlNetworkSessionManager::RemoveSession(CurlNetworkSession *session)
+void CurlNetworkSessionManager::ScheduleFinalization(
+    const SessionScopedRefPtr& session, CURLcode result)
 {
-	//	DCHECK(initialized_);
-	//	DCHECK(message_loop_ != nullptr);
+    if (!session)
+        return;
 
-	// Message loop not available in this implementation
-	// Directly call DoRemoveSession instead
-	DoRemoveSession(session);
+    if (!finalizing_.insert(session.get()).second)
+        return;
+
+    session->result_ = result;
+    session->transfer_done_ = true;
+
+    // During shutdown we are already outside the libcurl callback stack and
+    // can finalize immediately. Normal completion is always posted so that
+    // easy-handle cleanup happens after curl_multi_info_read() and the current
+    // socket/timer call have unwound.
+    if (shutting_down_ && runner_->BelongsToCurrentThread()) {
+        FinalizeSessionOnLoop(session, result);
+        return;
+    }
+
+    auto finalize = [this, session, result]() {
+        FinalizeSessionOnLoop(session, result);
+    };
+    if (runner_->BelongsToCurrentThread()) {
+        runner_->PostTask(finalize);
+    } else if (!runner_->PostTask(finalize)) {
+        finalize();
+    }
 }
 
-void CurlNetworkSessionManager::DoRemoveSession(CurlNetworkSession* session)
+void CurlNetworkSessionManager::FinalizeSessionOnLoop(
+    const SessionScopedRefPtr& session, CURLcode result)
 {
-	//	DCHECK(initialized_);
-	//	DCHECK(message_loop_->BelongsToCurrentThread());
+    if (!session)
+        return;
 
-	auto init_size = sessions_.size();
-	for (auto iter = sessions_.begin(); iter != sessions_.end(); iter++)
-	{
-		if (iter->get() == session)
-		{
-			curl_multi_remove_handle(multi_handle_, session->easy_handle_);
-			session->DestroyCurlEasyHandle();
-			sessions_.erase(iter);
-			break;
-		}
-	}
+    bool found = false;
 
-	StartNextSession();
+    for (auto it = pending_sessions_.begin(); it != pending_sessions_.end(); ++it) {
+        if (*it == session) {
+            pending_sessions_.erase(it);
+            found = true;
+            break;
+        }
+    }
+
+    auto active_it = sessions_.find(session);
+    if (active_it != sessions_.end()) {
+        found = true;
+        if (multi_handle_ != nullptr && session->easy_handle_ != nullptr)
+            curl_multi_remove_handle(multi_handle_, session->easy_handle_);
+        sessions_.erase(active_it);
+    }
+
+    if (!found && session->easy_handle_ == nullptr) {
+        finalizing_.erase(session.get());
+        return;
+    }
+
+    try {
+        if (result == CURLE_OK)
+            session->OnTransferDone();
+        else
+            session->OnError();
+    } catch (...) {
+    }
+
+    if (session->easy_handle_ != nullptr) {
+        session->DestroyCurlEasyHandle();
+    }
+
+    finalizing_.erase(session.get());
+
+    if (!shutting_down_)
+        StartNextSession();
+    else
+        FinishShutdownIfDrained();
 }
 
-void CurlNetworkSessionManager::CompleteSessionAndRemoveSoon(
-	const SessionScopedRefPtr& session, CURLcode result)
+int CurlNetworkSessionManager::CurlSocketEventCB(
+    CURL *e, curl_socket_t s, int action, void *userp, void *sockp)
 {
-	session->result_ = result;
+    (void)e; // May be an internal libcurl easy handle; see CURLMOPT_SOCKETFUNCTION.
+    auto* manager = static_cast<CurlNetworkSessionManager *>(userp);
+    if (manager == nullptr)
+        return 0;
 
-	// Message loop not available in this implementation
-	// Directly call DoCheckSessionOrRemoveSafely instead
-	DoCheckSessionOrRemoveSafely(session);
-}
+    if (action == CURL_POLL_REMOVE) {
+        if (sockp != nullptr) {
+            auto* watcher = static_cast<CurlWatcher *>(sockp);
+            watcher->CloseAndAutoRelease();
+        }
+        if (manager->multi_handle_ != nullptr)
+            curl_multi_assign(manager->multi_handle_, s, nullptr);
+        return 0;
+    }
 
-void CurlNetworkSessionManager::DoCheckSessionOrRemoveSafely(const SessionScopedRefPtr& session)
-{
-	// Check and remove
-	if (session->CanBeSafelyRemoved()) {
-		if (session->result_ != CURLE_OK)
-			session->OnError();
-		else
-			session->OnTransferDone();
-		DoRemoveSession(session.get());
-	}
-}
+    if (manager->shutting_down_)
+        return 0;
 
-int CurlNetworkSessionManager::CurlSocketEventCB(CURL *e,
-												 curl_socket_t s,
-												 int action,
-												 void *userp,
-												 void *sockp)
-{
-	CurlNetworkSessionManager *manager =
-		reinterpret_cast<CurlNetworkSessionManager *>(userp);
-	CurlNetworkSession *session = nullptr;
-	if (CURLE_OK != curl_easy_getinfo(e, CURLINFO_PRIVATE, &session))
-		return 0;
+    LibuvMessagePump::Event events = LibuvMessagePump::NONE;
+    switch (action) {
+    case CURL_POLL_IN:
+        events = LibuvMessagePump::READ;
+        break;
+    case CURL_POLL_OUT:
+        events = LibuvMessagePump::WRITE;
+        break;
+    case CURL_POLL_INOUT:
+        events = LibuvMessagePump::READ_WRITE;
+        break;
+    default:
+        return 0;
+    }
 
-	//	DCHECK(manager);
-	//	DCHECK(session);
+    CurlWatcher* watcher = static_cast<CurlWatcher *>(sockp);
+    if (watcher == nullptr) {
+        watcher = new CurlWatcher(manager, s);
+        manager->watchers_.insert(watcher);
+        curl_multi_assign(manager->multi_handle_, s, watcher);
+    }
 
-	if (session == nullptr) {
-		//		DCHECK(false);
-		return 0;
-	}
-
-	//LOG_PRO(L"cURL action {0}, #0x{1}/{2}") << action << (long)session << s;
-	
-	net::LibuvMessagePump::Event events = net::LibuvMessagePump::NONE;
-	switch (action) {
-	case CURL_POLL_IN:
-		events = net::LibuvMessagePump::READ;
-		break;
-	case CURL_POLL_OUT:
-		events = net::LibuvMessagePump::WRITE;
-		break;
-	case CURL_POLL_INOUT:
-		events = net::LibuvMessagePump::READ_WRITE;
-		break;
-	case CURL_POLL_REMOVE:
-		if (sockp != nullptr){
-			int response_code_;
-			curl_easy_getinfo(e, CURLINFO_RESPONSE_CODE, &response_code_);
-			//if (!(response_code_ < 399 && response_code_>300)) 
-			if (response_code_ == 302 || response_code_ == 301){
-				session->num_active_watchers_--;
-			}
-			else{
-				session->result_ = (CURLcode)response_code_;
-				CurlWatcher *watcher = reinterpret_cast<CurlWatcher *>(sockp);
-				watcher->CloseAndAutoRelease();
-				curl_multi_assign(manager->multi_handle_, s, nullptr);				
-			}
-		}
-		break;
-	}
-
-	if (events != net::LibuvMessagePump::NONE) {
-		CurlWatcher *watcher = nullptr;
-		if (sockp == nullptr) {
-			// A new socket is detected
-			watcher = new CurlWatcher(manager, session, s);
-			curl_multi_assign(manager->multi_handle_, s, watcher);
-		} else {
-			// The socket wants to change mode
-			watcher = reinterpret_cast<CurlWatcher *>(sockp);
-		}
-		// Try to start watching or change mode
-		if (net::UvMessageLoop::current()->WatchFileDescriptor(watcher,
-																 events)) {
-			if (sockp == nullptr)
-				session->num_active_watchers_++;
-		} else {
-			// Failed remove
-			watcher->CloseAndAutoRelease();
-		}
-	}
-
-	return 0;
+    if (!manager->pump_->WatchFileDescriptor(watcher, events)) {
+        watcher->CloseAndAutoRelease();
+        curl_multi_assign(manager->multi_handle_, s, nullptr);
+    }
+    return 0;
 }
 
 void CurlNetworkSessionManager::OnSocketEvent(
-	const SessionScopedRefPtr& session, SOCKET socket, long events, long error)
+    const SessionScopedRefPtr& session, curl_socket_t socket,
+    long events, long error)
 {
-	if (session == nullptr) {
-		return;
-	}
+    (void)session; // Socket events are resolved by the multi handle.
+    if (shutting_down_)
+        return;
 
-	//LOG_PRO(L"Event {0}, #0x{1}/{2}") << events << (long)session.get() << socket;
-
-	int action = 0;
-	if (error != 0)
-		action = CURL_CSELECT_ERR;
-	else {
-		// FD_READ and FD_WRITE are Windows socket events
-		// Use CURL event flags instead for cross-platform compatibility
-		const int FD_READ = 1;
-		const int FD_WRITE = 2;
-		if (events & FD_READ)
-			action |= CURL_CSELECT_IN;
-		if (events & FD_WRITE)
-			action |= CURL_CSELECT_OUT;
-	}
-
-	// When the events on a socket are unknown, pass 0 instead,
-	// and libcurl will test the descriptor internally.
-	PerformMultiSocketAction(session, socket, action);
+    int action = 0;
+    if (error != 0) {
+        action = CURL_CSELECT_ERR;
+    } else {
+        if (events & LibuvMessagePump::READ)
+            action |= CURL_CSELECT_IN;
+        if (events & LibuvMessagePump::WRITE)
+            action |= CURL_CSELECT_OUT;
+    }
+    PerformMultiSocketAction(nullptr, socket, action);
 }
 
 void CurlNetworkSessionManager::PerformMultiSocketAction(
-	const SessionScopedRefPtr& session, SOCKET socket, int action)
+    const SessionScopedRefPtr& session, curl_socket_t socket, int action)
 {
-	CURLMcode rc = curl_multi_socket_action(multi_handle_,
-											socket,
-											action,
-											&still_running_);
+    if (!multi_handle_ || shutting_down_)
+        return;
 
-	CheckMultiRunningStatus();
+    int running = 0;
+    const CURLMcode rc = curl_multi_socket_action(multi_handle_, socket,
+                                                  action, &running);
+    still_running_.store(running, std::memory_order_release);
+    CheckMultiRunningStatus();
 
-	if (still_running_ <= 0) {
-		// LOG_PRO: "The last transfer done, kill timeout"
-		// Timeout callback not available in this implementation
-	}
-
-	if (rc != CURLM_OK && rc != CURLM_CALL_MULTI_PERFORM) {
-		std::cerr << "ERROR: Multi action failed: " << rc << "\n";
-		// We could not translate a CURLMcode to a CURLCode,
-		// so we just use CURL_LAST
-		CompleteSessionAndRemoveSoon(session, CURL_LAST);
-		return;
-	}
-}
-
-void CurlNetworkSessionManager::CurlTimerCB(CURLM *multi,
-											long timeout_ms,
-											void *userp)
-{
-	// LOG_PRO: "cURL set timeout: " << timeout_ms
-	CurlNetworkSessionManager *manager =
-		reinterpret_cast<CurlNetworkSessionManager *>(userp);
-	//	DCHECK(manager);
-	//	DCHECK(manager->multi_handle_ == multi);
-
-	manager->SetTimeout(timeout_ms);
-}
-
-void CurlNetworkSessionManager::SetTimeout(long timeout_ms)
-{
-	// timeout_cb_weakflag not available in this implementation
-	// http://curl.haxx.se/mail/lib-2009-09/0161.html
-	if (timeout_ms == 0) {
-		OnTimeout();
-	} else {
-		if (timeout_ms < 0)
-			timeout_ms = kDefaultTimeout;
-		// Message loop and weak callback not available
-		// Timeout functionality not fully implemented
-	}
-}
-
-void CurlNetworkSessionManager::OnTimeout()
-{
-	PerformTimeoutAction();
-}
-
-void CurlNetworkSessionManager::PerformTimeoutAction()
-{
-	CURLMcode rc = curl_multi_socket_action(multi_handle_,
-											CURL_SOCKET_TIMEOUT,
-											0,
-											&still_running_);
-
-	if (rc != CURLM_OK) {
-		LOG_ERR(L"Timeout action failed: {0}") << rc;
-		return;
-	}
-
-	CheckMultiRunningStatus();
+    if (rc != CURLM_OK && rc != CURLM_CALL_MULTI_PERFORM) {
+        std::cerr << "ERROR: curl_multi_socket_action failed: "
+                  << static_cast<int>(rc) << "\n";
+        if (session) {
+            ScheduleFinalization(session, CURLE_FAILED_INIT);
+        } else {
+            const auto active = sessions_;
+            for (const auto& entry : active)
+                ScheduleFinalization(entry, CURLE_FAILED_INIT);
+        }
+    }
 }
 
 void CurlNetworkSessionManager::CheckMultiRunningStatus()
 {
-	int msgs_left = 0;
-	CURLMsg *msg = nullptr;
-	while (msg = curl_multi_info_read(multi_handle_, &msgs_left)) {
-		if (msg->msg == CURLMSG_DONE) {
-			CurlNetworkSession *finished = nullptr;
-			if (CURLE_OK != curl_easy_getinfo(msg->easy_handle,
-											  CURLINFO_PRIVATE,
-											  &finished)) {
-				std::cerr << "ERROR: Read multi info failed\n";
-				break;
-			}
-			if (finished != nullptr) {
-				CURLcode code = msg->data.result; // Backup
-				finished->result_ = code;
-				if (code == CURLE_OK) {
-					DoCheckSessionOrRemoveSafely(finished->shared_from_this());
-					// LOG_PRO: "Session completed, still_running: " << still_running_
-				} else {
-					DoCheckSessionOrRemoveSafely(finished->shared_from_this());
-					std::cerr << "ERROR: Session error code " << (int)code << ", still running: " << still_running_ << "\n";
-				}
-			}
-		}
-	}
+    if (multi_handle_ == nullptr)
+        return;
+
+    int messages_left = 0;
+    for (;;) {
+        CURLMsg* msg = curl_multi_info_read(multi_handle_, &messages_left);
+        if (msg == nullptr)
+            break;
+        if (msg->msg != CURLMSG_DONE)
+            continue;
+
+        CurlNetworkSession* finished = nullptr;
+        curl_easy_getinfo(msg->easy_handle, CURLINFO_PRIVATE, &finished);
+        if (finished == nullptr)
+            continue;
+
+        for (const auto& session : sessions_) {
+            if (session.get() == finished) {
+                ScheduleFinalization(session, msg->data.result);
+                break;
+            }
+        }
+    }
+}
+
+void CurlNetworkSessionManager::CurlTimerCB(
+    CURLM *multi, long timeout_ms, void *userp)
+{
+    (void)multi;
+    auto* manager = static_cast<CurlNetworkSessionManager *>(userp);
+    if (manager != nullptr)
+        manager->SetTimeout(timeout_ms);
+}
+
+void CurlNetworkSessionManager::SetTimeout(long timeout_ms)
+{
+    if (shutting_down_ || !runner_)
+        return;
+
+    ++curl_timer_generation_;
+    if (curl_timer_id_ != 0) {
+        runner_->CancelTimer(curl_timer_id_);
+        curl_timer_id_ = 0;
+    }
+
+    // curl uses -1 to delete the current timer.
+    if (timeout_ms < 0 || multi_handle_ == nullptr)
+        return;
+
+    const uint64_t generation = curl_timer_generation_;
+    curl_timer_id_ = runner_->PostDelayedTask(
+        std::chrono::milliseconds(timeout_ms), [this, generation]() {
+            if (generation != curl_timer_generation_ || shutting_down_)
+                return;
+            curl_timer_id_ = 0;
+            OnTimeout();
+        });
+}
+
+void CurlNetworkSessionManager::OnTimeout()
+{
+    if (!shutting_down_)
+        PerformTimeoutAction();
+}
+
+void CurlNetworkSessionManager::PerformTimeoutAction()
+{
+    if (!multi_handle_ || shutting_down_)
+        return;
+
+    int running = 0;
+    const CURLMcode rc = curl_multi_socket_action(
+        multi_handle_, CURL_SOCKET_TIMEOUT, 0, &running);
+    still_running_.store(running, std::memory_order_release);
+
+    if (rc != CURLM_OK) {
+        std::cerr << "ERROR: timeout action failed: "
+                  << static_cast<int>(rc) << "\n";
+        return;
+    }
+    CheckMultiRunningStatus();
+}
+
+void CurlNetworkSessionManager::OnWatcherDestroyed(CurlWatcher* watcher)
+{
+    watchers_.erase(watcher);
+    if (shutting_down_)
+        FinishShutdownIfDrained();
+}
+
+void CurlNetworkSessionManager::Shutdown()
+{
+    if (shutdown_complete_)
+        return;
+
+    if (runner_->BelongsToCurrentThread()) {
+        BeginShutdownOnLoop();
+        return;
+    }
+
+    if (!runner_->PostTask([this]() { BeginShutdownOnLoop(); }))
+        return;
+    shutdown_future_.wait();
+}
+
+void CurlNetworkSessionManager::BeginShutdownOnLoop()
+{
+    if (shutdown_complete_)
+        return;
+    if (shutting_down_) {
+        FinishShutdownIfDrained();
+        return;
+    }
+
+    shutting_down_ = true;
+    ++curl_timer_generation_;
+    if (curl_timer_id_ != 0 && runner_) {
+        runner_->CancelTimer(curl_timer_id_);
+        curl_timer_id_ = 0;
+    }
+
+    const auto pending = pending_sessions_;
+    const auto active = sessions_;
+    for (const auto& session : pending)
+        ScheduleFinalization(session, CURLE_ABORTED_BY_CALLBACK);
+    for (const auto& session : active)
+        ScheduleFinalization(session, CURLE_ABORTED_BY_CALLBACK);
+
+    pending_sessions_.clear();
+    sessions_.clear();
+    FinishShutdownIfDrained();
+}
+
+void CurlNetworkSessionManager::FinishShutdownIfDrained()
+{
+    if (!shutting_down_ || shutdown_complete_)
+        return;
+    if (!pending_sessions_.empty() || !sessions_.empty() ||
+        !finalizing_.empty() || !watchers_.empty()) {
+        return;
+    }
+    FinishShutdownOnLoop();
+}
+
+void CurlNetworkSessionManager::FinishShutdownOnLoop()
+{
+    if (shutdown_complete_)
+        return;
+
+    if (multi_handle_ != nullptr) {
+        // Prevent cached-connection cleanup from calling back into a manager
+        // that is being destroyed.
+        curl_multi_setopt(multi_handle_, CURLMOPT_SOCKETFUNCTION, nullptr);
+        curl_multi_setopt(multi_handle_, CURLMOPT_SOCKETDATA, nullptr);
+        curl_multi_setopt(multi_handle_, CURLMOPT_TIMERFUNCTION, nullptr);
+        curl_multi_setopt(multi_handle_, CURLMOPT_TIMERDATA, nullptr);
+        curl_multi_cleanup(multi_handle_);
+        multi_handle_ = nullptr;
+    }
+
+    initialized_ = false;
+    ready_.store(false, std::memory_order_release);
+    still_running_.store(0, std::memory_order_release);
+    shutdown_complete_ = true;
+    shutdown_promise_.set_value();
 }
 
 } // namespace net

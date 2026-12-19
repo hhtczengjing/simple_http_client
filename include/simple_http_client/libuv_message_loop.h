@@ -8,10 +8,11 @@
 #ifndef NET_CURL_LIBUV_MESSAGE_LOOP_H_
 #define NET_CURL_LIBUV_MESSAGE_LOOP_H_
 
+#include <algorithm>
 #include <chrono>
-#include <list>
-#include <vector>
 #include <functional>
+#include <memory>
+#include <vector>
 
 struct uv_poll_s;
 struct uv_handle_s;
@@ -27,198 +28,167 @@ typedef struct uv_timer_s uv_timer_t;
 namespace net
 {
 
-// Forward declarations to replace base library types
+class HttpTaskRunner;
+
 using TimeTicks = std::chrono::steady_clock::time_point;
 using PendingTask = std::function<void()>;
 
-// Simple observer list template to replace nbase::ObserverList
+// Simple observer list template to replace nbase::ObserverList.
 template<typename T>
 class ObserverList {
 public:
-	void AddObserver(T* obs) {
-		observers_.push_back(obs);
-	}
-	void RemoveObserver(T* obs) {
-		auto it = std::find(observers_.begin(), observers_.end(), obs);
-		if (it != observers_.end()) observers_.erase(it);
-	}
-	template<typename Func>
-	void Notify(Func f) {
-		for (auto obs : observers_) f(obs);
-	}
+    void AddObserver(T* obs) {
+        observers_.push_back(obs);
+    }
+    void RemoveObserver(T* obs) {
+        auto it = std::find(observers_.begin(), observers_.end(), obs);
+        if (it != observers_.end())
+            observers_.erase(it);
+    }
+    template<typename Func>
+    void Notify(Func f) {
+        // Copy so an observer removing itself cannot invalidate iteration.
+        const auto observers = observers_;
+        for (auto obs : observers) {
+            if (obs != nullptr)
+                f(obs);
+        }
+    }
 private:
-	std::vector<T*> observers_;
+    std::vector<T*> observers_;
 };
 
 class MessagePump {
 public:
-	virtual ~MessagePump() = default;
-	class Delegate {
-	public:
-		virtual ~Delegate() = default;
-		virtual bool DoWork() = 0;
-		virtual bool DoDelayedWork(TimeTicks& next_delay) = 0;
-		virtual bool DoIdleWork() = 0;
-	};
-	virtual void Run(Delegate* delegate) = 0;
-	virtual void Quit() = 0;
-	virtual void ScheduleWork() = 0;
-	virtual void ScheduleDelayedWork(const TimeTicks& delayed_work_time) = 0;
+    virtual ~MessagePump() = default;
+    class Delegate {
+    public:
+        virtual ~Delegate() = default;
+        virtual bool DoWork() = 0;
+        virtual bool DoDelayedWork(TimeTicks& next_delay) = 0;
+        virtual bool DoIdleWork() = 0;
+    };
+    virtual void Run(Delegate* delegate) = 0;
+    virtual void Quit() = 0;
+    virtual void ScheduleWork() = 0;
+    virtual void ScheduleDelayedWork(const TimeTicks& delayed_work_time) = 0;
 };
 
 class LibuvMessagePump : public MessagePump
 {
 public:
-	enum Event
-	{
-		NONE = 0,
-		READ = 1 << 0,
-		WRITE = 1 << 1,
-		READ_WRITE = READ | WRITE
-	};
+    enum Event
+    {
+        NONE = 0,
+        READ = 1 << 0,
+        WRITE = 1 << 1,
+        READ_WRITE = READ | WRITE
+    };
 
-	class IOObserver
-	{
-	public:
-		IOObserver() {}
-		// An IOObserver is an object that receives IO notifications
-		// from the MessagePump
-		virtual void WillProcessIOEvent() = 0;
-		virtual void DidProcessIOEvent() = 0;
-	protected:
-		virtual ~IOObserver() {}
-	};
+    class IOObserver
+    {
+    public:
+        IOObserver() = default;
+        virtual void WillProcessIOEvent() = 0;
+        virtual void DidProcessIOEvent() = 0;
+    protected:
+        virtual ~IOObserver() = default;
+    };
 
-	class Watcher
-	{
-	public:
-		// |fd| can be a socket or file,
-		// |socket| is used to specified whether |fd| is a socket
-		Watcher(int fd, bool socket = true);
+    class Watcher
+    {
+    public:
+        Watcher(int fd, bool socket = true);
 
-		// |CloseAndAutoRelease| must be called when you don't wanner use a
-		//       instance any longer
-		// NOTE: When |CloseAndAutoRelease| is called:
-		//       * If opened, the instance will be deleted later automatically
-		//       * otherwise, the instance will be deleted immediately
-		void CloseAndAutoRelease();
+        // Must be called when the watcher is no longer needed. The watcher is
+        // deleted from its libuv close callback.
+        void CloseAndAutoRelease();
 
-		// Called when data is ready for non-blocking read or write
-		virtual void OnNotification(int fd, Event mode, bool error) = 0;
+        virtual void OnNotification(int fd, Event mode, bool error) = 0;
+        virtual void OnBeingDestroyed() {}
 
-		// Called when the instance is being destroyed
-		virtual void OnBeingDestroyed() {}
+    protected:
+        virtual ~Watcher();
 
-	protected:
-		// The destructor should ONLY be called in OnUVClose
-		virtual ~Watcher();
+    private:
+        friend class LibuvMessagePump;
 
-	private:
-		friend class LibuvMessagePump;
+        static void OnUVClose(uv_handle_t *handle);
+        LibuvMessagePump* pump() const { return pump_; }
+        bool StartPoll(LibuvMessagePump *pump, Event event);
+        void InternalRelease();
 
-		// Called by libuv
-		static void OnUVClose(uv_handle_t *handle);
-		// Called by LibuvMessagePump
-		LibuvMessagePump* pump() const { return pump_; }
-		// Start polling with specified mode according to |event|
-		bool StartPoll(LibuvMessagePump *pump, Event event);
-		// Release the current instance
-		void InternalRelease();
+        int fd_;
+        bool closing_;
+        bool is_socket_;
+        uv_poll_t *handle_;
+        LibuvMessagePump *pump_;
+    };
 
-		// A socket or a file depends on |is_socket_|
-		int fd_;
-		// The watcher is in closing state?
-		bool closing_;
-		// |true| if |fd_| is a socket, otherwise |fd_| is a file
-		bool is_socket_;
-		// UV poll handle
-		uv_poll_t *handle_;
-		// The message pump that listening/dispatching the watcher's events
-		LibuvMessagePump *pump_;
-	};
+    LibuvMessagePump();
+    explicit LibuvMessagePump(std::shared_ptr<HttpTaskRunner> runner);
+    ~LibuvMessagePump() override;
 
-	LibuvMessagePump();
-	virtual ~LibuvMessagePump();
+    bool WatchFileDescriptor(Watcher *watcher, Event mode);
 
-	// The following method(s) must be called on the thread
-	// that the pump is running on.
-	//
-	// |WatchFileDescriptor| start watching of a watcher.
-	// This method can be called more than once, if the watcher is already
-	// running, the method won't do anything.
-	//
-	// The pump will NOT own the |watcher| after this method called,
-	// thus to stop watching, you should call the watcher's |Close| method.
-	bool WatchFileDescriptor(Watcher *watcher, Event mode);
+    void AddObserver(IOObserver* obs);
+    void RemoveObserver(IOObserver* obs);
 
-	// Observers operation
-	void AddObserver(IOObserver* obs);
-	void RemoveObserver(IOObserver* obs);
+    void Run(Delegate* delegate) override;
+    void Quit() override;
+    void ScheduleWork() override;
+    void ScheduleDelayedWork(const TimeTicks& delayed_work_time) override;
 
-	// MessagePump methods:
-	virtual void Run(Delegate* delegate);
-	virtual void Quit();
-	virtual void ScheduleWork();
-	virtual void ScheduleDelayedWork(const TimeTicks& delayed_work_time);
+    uv_loop_t* loop() const;
+    std::shared_ptr<HttpTaskRunner> runner() const { return runner_; }
 
 private:
-	void WillProcessIOEvent();
-	void DidProcessIOEvent();
+    void WillProcessIOEvent();
+    void DidProcessIOEvent();
+    static void OnLibuvNotification(uv_poll_t *req, int status, int events);
 
-	// Called by libuv when data is ready for non-blocking read/write
-	static void OnLibuvNotification(uv_poll_t *req, int status, int events);
-
-	bool running_;
-	bool should_quit_;
-	bool event_processed_;
-
-	// The time at which we should call DoDelayedWork.
-	TimeTicks delayed_work_time_;
-	// Internal uv loop
-	uv_loop_t *loop_;
-	// Use uv_async_send to wakup the event loop
-	uv_async_t *wakuper_;
-	// Used by uv_timer_start
-	uv_timer_t *timer_;
-	// Observers
-	ObserverList<IOObserver> io_observers_;
+    std::shared_ptr<HttpTaskRunner> runner_;
+    bool owns_runner_;
+    TimeTicks delayed_work_time_;
+    ObserverList<IOObserver> io_observers_;
 };
 
-// Forward declaration replacement for nbase::FrameworkThread::CustomMessageLoop
 class CustomMessageLoop {
 public:
-	virtual ~CustomMessageLoop() = default;
-	struct PendingTask {
-		std::function<void()> task;
-		std::chrono::steady_clock::time_point time;
-	};
-	virtual void AddToIncomingQueue(const PendingTask& task) = 0;
+    virtual ~CustomMessageLoop() = default;
+    virtual void AddToIncomingQueue(const PendingTask& task) = 0;
 };
 
 class UvMessageLoop : public CustomMessageLoop
 {
 public:
-	typedef LibuvMessagePump::Event Event;
-	typedef LibuvMessagePump::Watcher Watcher;
-	typedef LibuvMessagePump::IOObserver IOObserver;
+    typedef LibuvMessagePump::Event Event;
+    typedef LibuvMessagePump::Watcher Watcher;
+    typedef LibuvMessagePump::IOObserver IOObserver;
 
-	UvMessageLoop();
+    UvMessageLoop();
+    explicit UvMessageLoop(std::shared_ptr<HttpTaskRunner> runner);
+    ~UvMessageLoop() override;
 
-	static UvMessageLoop* current()
-	{
-		return nullptr;  // No global message loop - use explicit instance instead
-	}
+    static UvMessageLoop* current();
 
-	virtual void AddToIncomingQueue(const PendingTask &task);
+    void AddToIncomingQueue(const PendingTask &task) override;
 
-	void AddIOObserver(IOObserver *observer);
-	void RemoveIOObserver(IOObserver *observer);
-	bool WatchFileDescriptor(Watcher *watcher, Event mode);
+    void AddIOObserver(IOObserver *observer);
+    void RemoveIOObserver(IOObserver *observer);
+    bool WatchFileDescriptor(Watcher *watcher, Event mode);
+
+    std::shared_ptr<HttpTaskRunner> runner() const { return runner_; }
+
+private:
+    std::shared_ptr<HttpTaskRunner> runner_;
+    std::unique_ptr<LibuvMessagePump> pump_;
+    static thread_local UvMessageLoop* current_loop_;
 };
 
-class UvMessageLoopFactiry : public CustomMessageLoop {
+class UvMessageLoopFactiry {
 public:
-	// Factory interface stub - not used directly
+    UvMessageLoop* CreateMessageLoop() { return new UvMessageLoop(); }
 };
 
 } // namespace net
