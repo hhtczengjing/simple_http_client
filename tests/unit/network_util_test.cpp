@@ -21,6 +21,14 @@
 namespace net {
 namespace {
 
+int ParseIpAddress(int family, const char* address, void* destination) {
+#ifdef _WIN32
+    return InetPtonA(family, address, destination);
+#else
+    return inet_pton(family, address, destination);
+#endif
+}
+
 // Test fixture for network utilities
 class NetworkUtilTest : public ::testing::Test {
 protected:
@@ -99,7 +107,7 @@ TEST_F(NetworkUtilTest, IPEndPointSockAddrRoundTripAndComparison) {
     sockaddr_in6 ipv6 = {};
     ipv6.sin6_family = AF_INET6;
     ipv6.sin6_port = htons(443);
-    ASSERT_EQ(1, inet_pton(AF_INET6, "::1", &ipv6.sin6_addr));
+    ASSERT_EQ(1, ParseIpAddress(AF_INET6, "::1", &ipv6.sin6_addr));
     IPEndPoint from_v6;
     EXPECT_TRUE(from_v6.FromSockAddr(
         reinterpret_cast<const sockaddr*>(&ipv6), sizeof(ipv6)));
@@ -358,7 +366,7 @@ TEST_F(NetworkUtilTest, FormatsIPv4AndIPv6Addresses) {
     sockaddr_in ipv4 = {};
     ipv4.sin_family = AF_INET;
     ipv4.sin_port = htons(8080);
-    ASSERT_EQ(1, inet_pton(AF_INET, "127.0.0.1", &ipv4.sin_addr));
+    ASSERT_EQ(1, ParseIpAddress(AF_INET, "127.0.0.1", &ipv4.sin_addr));
 
     const auto* address4 = reinterpret_cast<const sockaddr*>(&ipv4);
     EXPECT_EQ("127.0.0.1", NetAddressToString(address4, sizeof(ipv4)));
@@ -376,7 +384,7 @@ TEST_F(NetworkUtilTest, FormatsIPv4AndIPv6Addresses) {
     sockaddr_in6 ipv6 = {};
     ipv6.sin6_family = AF_INET6;
     ipv6.sin6_port = htons(443);
-    ASSERT_EQ(1, inet_pton(AF_INET6, "::1", &ipv6.sin6_addr));
+    ASSERT_EQ(1, ParseIpAddress(AF_INET6, "::1", &ipv6.sin6_addr));
 
     const auto* address6 = reinterpret_cast<const sockaddr*>(&ipv6);
     EXPECT_EQ("::1", NetAddressToString(address6, sizeof(ipv6)));

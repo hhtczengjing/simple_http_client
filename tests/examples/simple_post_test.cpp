@@ -2,6 +2,7 @@
 // This example demonstrates how to perform an HTTP POST request with parameters
 
 #include <simple_http_client/simple_http_client.h>
+#include <algorithm>
 #include <iostream>
 #include <string>
 #include <map>

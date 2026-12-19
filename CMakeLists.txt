@@ -133,6 +133,13 @@ add_subdirectory(deps/libuv EXCLUDE_FROM_ALL)
 # Create alias to match pkg-config naming convention used elsewhere
 add_library(PkgConfig::LIBUV ALIAS uv)
 
+# windows.h defines min/max as macros, which breaks std::min, std::max and
+# numeric_limits<T>::max() in first-party code. The bundled dependencies above
+# have already been configured and do not inherit this directory definition.
+if(WIN32)
+    add_compile_definitions(NOMINMAX)
+endif()
+
 # Add main library source directory
 add_subdirectory(src)
 

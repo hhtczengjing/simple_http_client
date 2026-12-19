@@ -11,6 +11,14 @@
 namespace net {
 namespace {
 
+int ParseIpAddress(int family, const char* address, void* destination) {
+#ifdef _WIN32
+    return InetPtonA(family, address, destination);
+#else
+    return inet_pton(family, address, destination);
+#endif
+}
+
 IPAddressNumber IPv4(unsigned char a, unsigned char b,
                      unsigned char c, unsigned char d) {
     return IPAddressNumber{a, b, c, d};
@@ -131,7 +139,7 @@ TEST_F(AddressListTest, CreatesFromSockaddrIPv4AndIPv6) {
     sockaddr_in ipv4 = {};
     ipv4.sin_family = AF_INET;
     ipv4.sin_port = htons(9000);
-    ASSERT_EQ(1, inet_pton(AF_INET, "127.0.0.1", &ipv4.sin_addr));
+    ASSERT_EQ(1, ParseIpAddress(AF_INET, "127.0.0.1", &ipv4.sin_addr));
 
     auto list4 = AddressList::CreateFromSockaddr(
         reinterpret_cast<const sockaddr*>(&ipv4), sizeof(ipv4),
@@ -144,7 +152,7 @@ TEST_F(AddressListTest, CreatesFromSockaddrIPv4AndIPv6) {
     sockaddr_in6 ipv6 = {};
     ipv6.sin6_family = AF_INET6;
     ipv6.sin6_port = htons(9001);
-    ASSERT_EQ(1, inet_pton(AF_INET6, "::1", &ipv6.sin6_addr));
+    ASSERT_EQ(1, ParseIpAddress(AF_INET6, "::1", &ipv6.sin6_addr));
 
     auto list6 = AddressList::CreateFromSockaddr(
         reinterpret_cast<const sockaddr*>(&ipv6), sizeof(ipv6),
