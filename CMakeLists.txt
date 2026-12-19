@@ -124,14 +124,21 @@ if(PkgConfig_FOUND AND TARGET libcurl_static)
 endif()
 
 # libuv options for static build without libuv's test suite
-option(LIBUV_SHARED_LIBS OFF)             # Static library
+option(LIBUV_SHARED_LIBS "Build shared libuv instead of static" OFF)
+set(LIBUV_BUILD_SHARED ${LIBUV_SHARED_LIBS} CACHE BOOL "" FORCE)
 option(LIBUV_BUILD_TESTS OFF)             # Disable tests
 option(LIBUV_BUILD_BENCH OFF)             # Disable benchmarks
 
 add_subdirectory(deps/libuv EXCLUDE_FROM_ALL)
 
 # Create alias to match pkg-config naming convention used elsewhere
-add_library(PkgConfig::LIBUV ALIAS uv)
+if(LIBUV_SHARED_LIBS)
+    add_library(PkgConfig::LIBUV ALIAS uv)
+else()
+    # Link the static target so Windows test executables do not require uv.dll
+    # to be copied into every executable directory.
+    add_library(PkgConfig::LIBUV ALIAS uv_a)
+endif()
 
 # windows.h defines min/max as macros, which breaks std::min, std::max and
 # numeric_limits<T>::max() in first-party code. The bundled dependencies above
