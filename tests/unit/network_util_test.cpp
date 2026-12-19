@@ -10,6 +10,13 @@
 #include <vector>
 #include <algorithm>
 #include <map>
+#include <cstdlib>
+#include <cstring>
+
+#ifndef _WIN32
+#include <unistd.h>
+#include <arpa/inet.h>
+#endif
 
 namespace net {
 namespace {
@@ -19,6 +26,19 @@ class NetworkUtilTest : public ::testing::Test {
 protected:
     NetworkUtilTest() = default;
     virtual ~NetworkUtilTest() = default;
+
+    void SetUp() override {
+#ifdef _WIN32
+        WSADATA data;
+        ASSERT_EQ(0, WSAStartup(MAKEWORD(2, 2), &data));
+#endif
+    }
+
+    void TearDown() override {
+#ifdef _WIN32
+        WSACleanup();
+#endif
+    }
 };
 
 // ============================================================================
@@ -51,6 +71,54 @@ TEST_F(NetworkUtilTest, IPEndPointToString) {
 // ============================================================================
 // Tests for AddressList
 // ============================================================================
+
+TEST_F(NetworkUtilTest, IPEndPointSockAddrRoundTripAndComparison) {
+    const IPAddressNumber loopback{127, 0, 0, 1};
+    IPEndPoint original(loopback, 8080);
+    IPEndPoint copied(original);
+    EXPECT_EQ(original, copied);
+    EXPECT_FALSE(original < copied);
+
+    sockaddr_storage storage = {};
+    auto* address = reinterpret_cast<sockaddr*>(&storage);
+    size_t length = sizeof(storage);
+    ASSERT_TRUE(original.ToSockAddr(address, &length));
+    EXPECT_EQ(sizeof(sockaddr_in), length);
+
+    IPEndPoint round_trip;
+    ASSERT_TRUE(round_trip.FromSockAddr(address, length));
+    EXPECT_EQ(original, round_trip);
+    EXPECT_EQ("127.0.0.1:8080", round_trip.ToString());
+
+    length = sizeof(sockaddr_in);
+    EXPECT_TRUE(original.ToSockAddr(address, &length));
+    size_t too_small = 4;
+    EXPECT_FALSE(original.ToSockAddr(address, &too_small));
+    EXPECT_FALSE(round_trip.FromSockAddr(address, 4));
+
+    sockaddr_in6 ipv6 = {};
+    ipv6.sin6_family = AF_INET6;
+    ipv6.sin6_port = htons(443);
+    ASSERT_EQ(1, inet_pton(AF_INET6, "::1", &ipv6.sin6_addr));
+    IPEndPoint from_v6;
+    EXPECT_TRUE(from_v6.FromSockAddr(
+        reinterpret_cast<const sockaddr*>(&ipv6), sizeof(ipv6)));
+    EXPECT_EQ(AF_INET6, from_v6.GetFamily());
+    EXPECT_EQ(443, from_v6.port());
+
+    sockaddr_in invalid = {};
+    invalid.sin_family = AF_UNSPEC;
+    EXPECT_FALSE(from_v6.FromSockAddr(
+        reinterpret_cast<const sockaddr*>(&invalid), sizeof(invalid)));
+
+    IPEndPoint same_address_different_port(loopback, 8081);
+    EXPECT_TRUE(original < same_address_different_port);
+    EXPECT_FALSE(original == same_address_different_port);
+
+    const IPAddressNumber other{127, 0, 0, 2};
+    IPEndPoint other_address(other, 8080);
+    EXPECT_TRUE(original < other_address);
+}
 
 TEST_F(NetworkUtilTest, AddressListConstruction) {
     AddressList list;
@@ -280,6 +348,117 @@ TEST_F(NetworkUtilTest, CommonNetworkErrors) {
         EXPECT_FALSE(error.first.empty());
         EXPECT_LT(error.second, 0);
     }
+}
+
+// ============================================================================
+// Tests for real sockaddr/addrinfo helpers
+// ============================================================================
+
+TEST_F(NetworkUtilTest, FormatsIPv4AndIPv6Addresses) {
+    sockaddr_in ipv4 = {};
+    ipv4.sin_family = AF_INET;
+    ipv4.sin_port = htons(8080);
+    ASSERT_EQ(1, inet_pton(AF_INET, "127.0.0.1", &ipv4.sin_addr));
+
+    const auto* address4 = reinterpret_cast<const sockaddr*>(&ipv4);
+    EXPECT_EQ("127.0.0.1", NetAddressToString(address4, sizeof(ipv4)));
+    EXPECT_EQ("127.0.0.1:8080",
+              NetAddressToStringWithPort(address4, sizeof(ipv4)));
+    EXPECT_EQ(8080, GetPortFromSockaddr(address4, sizeof(ipv4)));
+
+    addrinfo info4 = {};
+    info4.ai_family = AF_INET;
+    info4.ai_addr = const_cast<sockaddr*>(address4);
+    info4.ai_addrlen = sizeof(ipv4);
+    EXPECT_EQ("127.0.0.1", NetAddressToString(&info4));
+    EXPECT_EQ("127.0.0.1:8080", NetAddressToStringWithPort(&info4));
+
+    sockaddr_in6 ipv6 = {};
+    ipv6.sin6_family = AF_INET6;
+    ipv6.sin6_port = htons(443);
+    ASSERT_EQ(1, inet_pton(AF_INET6, "::1", &ipv6.sin6_addr));
+
+    const auto* address6 = reinterpret_cast<const sockaddr*>(&ipv6);
+    EXPECT_EQ("::1", NetAddressToString(address6, sizeof(ipv6)));
+    EXPECT_EQ("[::1]:443",
+              NetAddressToStringWithPort(address6, sizeof(ipv6)));
+}
+
+TEST_F(NetworkUtilTest, ReturnsEmptyForUnsupportedAddressFamily) {
+    sockaddr_in invalid = {};
+    invalid.sin_family = AF_UNSPEC;
+    const auto* address = reinterpret_cast<const sockaddr*>(&invalid);
+    EXPECT_TRUE(NetAddressToString(address, sizeof(invalid)).empty());
+    EXPECT_TRUE(NetAddressToStringWithPort(address, sizeof(invalid)).empty());
+}
+
+TEST_F(NetworkUtilTest, GetsHostNameAndSetsSocketNonBlocking) {
+    EXPECT_FALSE(GetHostName().empty());
+
+#ifdef _WIN32
+    EXPECT_EQ(SOCKET_ERROR, SetNonBlocking(-1));
+#else
+    const int socket_handle = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    ASSERT_GE(socket_handle, 0);
+    EXPECT_GE(SetNonBlocking(socket_handle), 0);
+    close(socket_handle);
+    EXPECT_EQ(-1, SetNonBlocking(-1));
+#endif
+}
+
+TEST_F(NetworkUtilTest, CopiesAddrinfoChainsAndMutatesPorts) {
+    sockaddr_in first_address = {};
+    first_address.sin_family = AF_INET;
+    first_address.sin_port = htons(80);
+    first_address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+
+    sockaddr_in second_address = first_address;
+    second_address.sin_port = htons(81);
+
+    addrinfo first = {};
+    first.ai_family = AF_INET;
+    first.ai_addr = reinterpret_cast<sockaddr*>(&first_address);
+    first.ai_addrlen = sizeof(first_address);
+#ifdef _WIN32
+    first.ai_canonname = _strdup("canonical");
+#else
+    first.ai_canonname = strdup("canonical");
+#endif
+
+    addrinfo second = {};
+    second.ai_family = AF_INET;
+    second.ai_addr = reinterpret_cast<sockaddr*>(&second_address);
+    second.ai_addrlen = sizeof(second_address);
+    first.ai_next = &second;
+
+    addrinfo* copied = CreateCopyOfAddrinfo(&first, true);
+    ASSERT_NE(nullptr, copied);
+    ASSERT_NE(nullptr, copied->ai_canonname);
+    EXPECT_STREQ("canonical", copied->ai_canonname);
+    ASSERT_NE(nullptr, copied->ai_next);
+    EXPECT_EQ(nullptr, copied->ai_next->ai_next);
+    EXPECT_NE(first.ai_addr, copied->ai_addr);
+
+    const uint16_t* const_port = GetPortFieldFromAddrinfo(
+        static_cast<const addrinfo*>(copied));
+    ASSERT_NE(nullptr, const_port);
+    EXPECT_EQ(htons(80), *const_port);
+    uint16_t* mutable_port = GetPortFieldFromAddrinfo(copied);
+    ASSERT_NE(nullptr, mutable_port);
+
+    SetPortForAllAddrinfos(copied, 9090);
+    EXPECT_EQ(9090, GetPortFromAddrinfo(copied));
+    ASSERT_NE(nullptr, copied->ai_next);
+    EXPECT_EQ(9090, GetPortFromAddrinfo(copied->ai_next));
+
+    FreeCopyOfAddrinfo(copied);
+
+    addrinfo* first_only = CreateCopyOfAddrinfo(&first, false);
+    ASSERT_NE(nullptr, first_only);
+    EXPECT_EQ(nullptr, first_only->ai_next);
+    FreeCopyOfAddrinfo(first_only);
+
+    free(first.ai_canonname);
 }
 
 } // namespace

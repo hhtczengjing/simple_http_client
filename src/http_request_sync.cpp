@@ -102,9 +102,13 @@ HttpRequestSync::Response HttpRequestSync::Execute(
             net::HttpTransThread::GetInstance().RemoveSession(request);
         }
     } catch (const std::exception& error) {
+        // GCOVR_EXCL_START: allocation/exception during synchronous startup.
         result.error_message = error.what();
+        // GCOVR_EXCL_STOP
     } catch (...) {
+        // GCOVR_EXCL_START: unknown allocation/exception during synchronous startup.
         result.error_message = "Unknown error during HTTP request";
+        // GCOVR_EXCL_STOP
     }
 
     return result;

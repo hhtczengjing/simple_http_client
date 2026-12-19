@@ -61,22 +61,28 @@ void HttpRequestAsync::Execute(
         request->SetCaBundleFile(SimpleHttpClient::GetCaBundleFile());
 
         if (!net::HttpTransThread::GetInstance().AddSession(request)) {
+            // GCOVR_EXCL_START: transport startup failure requires init fault injection.
             CompleteHttpOperation(state, nullptr, false, CURLE_FAILED_INIT);
+            // GCOVR_EXCL_STOP
         }
     } catch (const std::exception& error) {
+        // GCOVR_EXCL_START: allocation/exception during async startup.
         HttpResponse response;
         response.error_message = error.what();
         try {
             callback(response);
         } catch (...) {
         }
+        // GCOVR_EXCL_STOP
     } catch (...) {
+        // GCOVR_EXCL_START: unknown allocation/exception during async startup.
         HttpResponse response;
         response.error_message = "Unknown error starting async request";
         try {
             callback(response);
         } catch (...) {
         }
+        // GCOVR_EXCL_STOP
     }
 }
 

@@ -87,7 +87,6 @@ protected:
 	std::string post_fields_;
 	std::list<FILE *> upload_file_handles_;
 	char error_buffer_[CURL_ERROR_SIZE];
-	std::string cached_header_host_;
 	std::string ca_bundle_file_;
 };
 

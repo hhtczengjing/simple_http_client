@@ -87,6 +87,10 @@ TEST_F(SessionManagerTest, AddSessionToManager) {
     auto manager = CreateSessionManager(message_loop_);
     ASSERT_NE(nullptr, manager);
 
+    manager->AddSession(nullptr);
+    manager->RemoveSession(nullptr);
+    EXPECT_FALSE(manager->IsInitialized());
+
     auto session = std::make_shared<TestSession>();
     ASSERT_NE(nullptr, session);
 

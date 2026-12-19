@@ -41,25 +41,30 @@ void HttpTaskRunner::RunOnCurrentThread() {
 bool HttpTaskRunner::InitializeLoop() {
     loop_ = new uv_loop_t();
     if (uv_loop_init(loop_) != 0) {
+        // GCOVR_EXCL_START: requires uv_loop_init failure injection.
         delete loop_;
         loop_ = nullptr;
         return false;
+        // GCOVR_EXCL_STOP
     }
 
     wakeup_ = new uv_async_t();
     wakeup_->data = this;
     if (uv_async_init(loop_, wakeup_, &HttpTaskRunner::OnAsync) != 0) {
+        // GCOVR_EXCL_START: requires uv_async_init failure injection.
         delete wakeup_;
         wakeup_ = nullptr;
         uv_loop_close(loop_);
         delete loop_;
         loop_ = nullptr;
         return false;
+        // GCOVR_EXCL_STOP
     }
 
     timer_ = new uv_timer_t();
     timer_->data = this;
     if (uv_timer_init(loop_, timer_) != 0) {
+        // GCOVR_EXCL_START: requires uv_timer_init failure injection.
         uv_close(reinterpret_cast<uv_handle_t*>(wakeup_),
                  &HttpTaskRunner::OnAsyncClosed);
         wakeup_ = nullptr;
@@ -70,6 +75,7 @@ bool HttpTaskRunner::InitializeLoop() {
         delete loop_;
         loop_ = nullptr;
         return false;
+        // GCOVR_EXCL_STOP
     }
 
     return true;
@@ -108,17 +114,21 @@ void HttpTaskRunner::RunLoop(std::promise<bool>* init_promise) {
 
     int result = uv_loop_close(loop_);
     if (result == UV_EBUSY) {
+        // GCOVR_EXCL_START: requires a leaked external uv watcher.
         // Closing handles may still have pending close callbacks. Drain them
         // once more before giving up. A persistent EBUSY means a watcher was
         // leaked by its owner.
         uv_run(loop_, UV_RUN_DEFAULT);
         result = uv_loop_close(loop_);
+        // GCOVR_EXCL_STOP
     }
     if (result == 0) {
         delete loop_;
     } else {
+        // GCOVR_EXCL_START: persistent loop-close failure requires a leaked watcher.
         std::cerr << "ERROR: failed to close UV loop, result=" << result
                   << "; leaking loop memory to avoid use-after-free\n";
+        // GCOVR_EXCL_STOP
     }
     loop_ = nullptr;
 }
@@ -259,8 +269,11 @@ HttpTaskRunner::TimerId HttpTaskRunner::PostDelayedTask(
         return 0;
 
     const TimerId id = next_timer_id_.fetch_add(1, std::memory_order_relaxed);
-    if (id == 0)
+    if (id == 0) {
+        // GCOVR_EXCL_START: requires 2^64 timer IDs and counter wrap.
         return 0;
+        // GCOVR_EXCL_STOP
+    }
 
     if (delay.count() < 0)
         delay = std::chrono::milliseconds(0);
@@ -341,7 +354,9 @@ void HttpTaskRunner::ArmTimerOnLoop() {
     if (remaining.count() > 0) {
         if (static_cast<uintmax_t>(remaining.count()) >
             std::numeric_limits<uint64_t>::max()) {
+            // GCOVR_EXCL_START: steady-clock durations cannot exceed this in practice.
             timeout_ms = std::numeric_limits<uint64_t>::max();
+            // GCOVR_EXCL_STOP
         } else {
             timeout_ms = static_cast<uint64_t>(remaining.count());
         }

@@ -41,8 +41,10 @@ bool CurlNetworkSession::CreateCurlEasyHandle()
 
 	easy_handle_ = curl_easy_init();
 	if (easy_handle_ == nullptr) {
+		// GCOVR_EXCL_START: requires curl_easy_init failure injection.
 		LOG_ERR("CurlNetworkSession create easy handle failed.\n");
 		return false;
+		// GCOVR_EXCL_STOP
 	}
 
 	curl_easy_setopt(easy_handle_, CURLOPT_LOW_SPEED_TIME, low_speed_time_);

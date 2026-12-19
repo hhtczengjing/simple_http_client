@@ -200,8 +200,15 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            build-essential cmake ninja-build pkg-config gcovr \
+            build-essential cmake ninja-build pkg-config \
             libssl-dev zlib1g-dev
+
+      - name: Install gcovr
+        shell: bash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/gcovr-venv"
+          "$RUNNER_TEMP/gcovr-venv/bin/pip" install gcovr==8.9
+          echo "$RUNNER_TEMP/gcovr-venv/bin" >> "$GITHUB_PATH"
 
       - name: Configure with coverage instrumentation
         shell: bash
@@ -224,20 +231,12 @@ jobs:
 
       - name: Generate coverage report
         shell: bash
-        run: |
-          mkdir -p coverage-report
-          gcovr --root . \
-            --filter 'src/' \
-            --filter 'include/simple_http_client/' \
-            --xml coverage-report/coverage.xml
-          gcovr --root . \
-            --filter 'src/' \
-            --filter 'include/simple_http_client/' \
-            --html-details --output coverage-report/index.html
+        run: COVERAGE_MIN_LINES=90 bash scripts/coverage.sh build-coverage coverage-report
 
       - name: Upload coverage report
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: coverage-report
           path: coverage-report/
-          if-no-files-found: error
+          if-no-files-found: ignore

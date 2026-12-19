@@ -247,6 +247,13 @@ void TestHttpsRequests(TestHttpServer& trusted_server) {
         CHECK(async_response.body == "hello-world");
     }
 
+    simple_http_client::HttpRequestSync sync_request;
+    const auto trusted_sync = sync_request.Execute(trusted_server.url("/ok"));
+    CHECK(trusted_sync.completed);
+    CHECK(trusted_sync.status_code == 200);
+    CHECK(trusted_sync.body == "hello-world");
+    CHECK(trusted_sync.error_message.empty());
+
     // A different self-signed certificate must not be accepted when only the
     // first test CA is trusted.
     TestHttpServer untrusted_server;
@@ -256,6 +263,29 @@ void TestHttpsRequests(TestHttpServer& trusted_server) {
         auto rejected =
             SimpleHttpClient::GetDetailed(untrusted_server.url("/ok"));
         CHECK(rejected.HasError());
+
+        auto rejected_done = std::make_shared<std::promise<HttpResponse>>();
+        auto rejected_future = rejected_done->get_future();
+        SimpleHttpClient::GetAsync(
+            untrusted_server.url("/ok"),
+            [rejected_done](const HttpResponse& response) {
+                try {
+                    rejected_done->set_value(response);
+                } catch (...) {
+                }
+            });
+        const bool rejected_ready =
+            rejected_future.wait_for(std::chrono::seconds(10)) ==
+            std::future_status::ready;
+        CHECK(rejected_ready);
+        if (rejected_ready)
+            CHECK(rejected_future.get().HasError());
+
+        const auto rejected_sync =
+            sync_request.Execute(untrusted_server.url("/ok"));
+        CHECK(rejected_sync.completed);
+        CHECK(!rejected_sync.error_message.empty());
+
         untrusted_server.Stop();
     }
 }

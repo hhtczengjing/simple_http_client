@@ -157,6 +157,7 @@ void CurlNetworkSessionManager::AddSession(
         return;
 
     if (!ready_.load(std::memory_order_acquire) && !Initialize()) {
+        // GCOVR_EXCL_START: manager initialization failure requires curl/uv fault injection.
         if (runner_ && runner_->BelongsToCurrentThread()) {
             FailSessionWithoutHandle(session, CURLE_FAILED_INIT);
         } else if (runner_) {
@@ -165,6 +166,7 @@ void CurlNetworkSessionManager::AddSession(
             });
         }
         return;
+        // GCOVR_EXCL_STOP
     }
 
     if (runner_->BelongsToCurrentThread()) {
@@ -291,10 +293,12 @@ void CurlNetworkSessionManager::DoStartNextSession()
     const CURLMcode rc = curl_multi_add_handle(multi_handle_,
                                                session->easy_handle_);
     if (rc != CURLM_OK) {
+        // GCOVR_EXCL_START: requires curl_multi_add_handle failure injection.
         std::cerr << "ERROR: curl_multi_add_handle failed: "
                   << static_cast<int>(rc) << "\n";
         ScheduleFinalization(session, CURLE_FAILED_INIT);
         return;
+        // GCOVR_EXCL_STOP
     }
 }
 
@@ -461,6 +465,7 @@ void CurlNetworkSessionManager::PerformMultiSocketAction(
     CheckMultiRunningStatus();
 
     if (rc != CURLM_OK && rc != CURLM_CALL_MULTI_PERFORM) {
+        // GCOVR_EXCL_START: requires curl_multi_socket_action failure injection.
         std::cerr << "ERROR: curl_multi_socket_action failed: "
                   << static_cast<int>(rc) << "\n";
         if (session) {
@@ -470,6 +475,7 @@ void CurlNetworkSessionManager::PerformMultiSocketAction(
             for (const auto& entry : active)
                 ScheduleFinalization(entry, CURLE_FAILED_INIT);
         }
+        // GCOVR_EXCL_STOP
     }
 }
 
@@ -551,9 +557,11 @@ void CurlNetworkSessionManager::PerformTimeoutAction()
     still_running_.store(running, std::memory_order_release);
 
     if (rc != CURLM_OK) {
+        // GCOVR_EXCL_START: requires curl_multi_socket_action failure injection.
         std::cerr << "ERROR: timeout action failed: "
                   << static_cast<int>(rc) << "\n";
         return;
+        // GCOVR_EXCL_STOP
     }
     CheckMultiRunningStatus();
 }
