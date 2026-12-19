@@ -1,5 +1,7 @@
 # Simple HTTP Client
 
+[![CI](https://github.com/hhtczengjing/simple_http_client/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/hhtczengjing/simple_http_client/actions/workflows/ci.yml)
+
 一个轻量级、跨平台的 C++ HTTP 客户端库，基于 libcurl 和 libuv。
 
 ## 核心特性

@@ -1,0 +1,163 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CURL_REF: curl-8_21_0
+  LIBUV_REF: v1.52.1
+
+jobs:
+  build-and-test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-gcc
+            os: ubuntu-latest
+          - name: macos-clang
+            os: macos-latest
+          - name: windows-msvc
+            os: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Fetch curl and libuv sources
+        shell: bash
+        run: bash scripts/fetch-dependencies.sh
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential ninja-build pkg-config \
+            libssl-dev zlib1g-dev
+
+      - name: Install macOS dependencies
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          brew install ninja pkg-config openssl@3
+          echo "OPENSSL_ROOT_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
+
+      - name: Install Windows dependencies
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not $env:VCPKG_ROOT) {
+            $env:VCPKG_ROOT = "C:\vcpkg"
+          }
+          if (-not (Test-Path (Join-Path $env:VCPKG_ROOT "vcpkg.exe"))) {
+            throw "vcpkg was not found at $env:VCPKG_ROOT"
+          }
+          & (Join-Path $env:VCPKG_ROOT "vcpkg.exe") install openssl:x64-windows zlib:x64-windows --clean-after-build
+          $vcpkgBin = Join-Path $env:VCPKG_ROOT "installed\x64-windows\bin"
+          echo "$vcpkgBin" >> $env:GITHUB_PATH
+          echo "VCPKG_ROOT=$env:VCPKG_ROOT" >> $env:GITHUB_ENV
+
+      - name: Configure (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: >
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DSIMPLEHTTPCLIENT_BUILD_TESTS=ON
+          -DSIMPLEHTTPCLIENT_INSTALL=OFF
+
+      - name: Configure (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: >
+          cmake -S . -B build
+          -G "Visual Studio 17 2022" -A x64
+          -DSIMPLEHTTPCLIENT_BUILD_TESTS=ON
+          -DSIMPLEHTTPCLIENT_INSTALL=OFF
+          -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
+
+      - name: Build
+        shell: bash
+        run: cmake --build build --config Release --parallel
+
+      - name: Run deterministic integration tests
+        shell: bash
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: >
+          ctest --test-dir build -C Release --output-on-failure
+          -R "^(HttpTransportIntegrationTest|IntegrationTest)$"
+
+      - name: Upload CTest logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ctest-logs-${{ matrix.name }}
+          path: build/Testing/Temporary/LastTest.log
+          if-no-files-found: ignore
+
+  asan-ubsan:
+    name: linux-asan-ubsan
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Fetch curl and libuv sources
+        shell: bash
+        run: bash scripts/fetch-dependencies.sh
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential ninja-build pkg-config \
+            libssl-dev zlib1g-dev
+
+      - name: Configure with ASan and UBSan
+        shell: bash
+        run: >
+          cmake -S . -B build-asan -G Ninja
+          -DCMAKE_BUILD_TYPE=Debug
+          -DSIMPLEHTTPCLIENT_BUILD_TESTS=ON
+          -DSIMPLEHTTPCLIENT_INSTALL=OFF
+          -DENABLE_SANITIZER=ADDRESS
+
+      - name: Build integration test
+        shell: bash
+        run: cmake --build build-asan --target http_transport_integration_test --parallel
+
+      - name: Run integration tests under ASan/UBSan
+        shell: bash
+        env:
+          ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: >
+          ctest --test-dir build-asan --output-on-failure
+          -R "^HttpTransportIntegrationTest$"
+
+      - name: Upload sanitizer logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sanitizer-logs
+          path: |
+            build-asan/Testing/Temporary/LastTest.log
+            build-asan/tests/Testing/Temporary/LastTest.log
+          if-no-files-found: ignore
