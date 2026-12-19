@@ -15,6 +15,7 @@
 #include <fstream>
 #include <future>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <string>
@@ -73,6 +74,32 @@ void TestDirectRequests(const TestHttpServer& server) {
     auto redirected = SimpleHttpClient::GetDetailed(server.url("/redirect"));
     CHECK(redirected.status_code == 200);
     CHECK(redirected.body == "hello-world");
+}
+
+void TestDownload(const TestHttpServer& server) {
+    using simple_http_client::SimpleHttpClient;
+
+    const auto unique = std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count());
+    const auto path = std::filesystem::temp_directory_path() /
+        ("simple_http_client_download_" + unique + ".bin");
+
+    CHECK(SimpleHttpClient::Download(server.url("/ok"), path.string()));
+
+    std::ifstream input(path, std::ios::binary);
+    const std::string content(
+        (std::istreambuf_iterator<char>(input)),
+        std::istreambuf_iterator<char>());
+    CHECK(content == "hello-world");
+    input.close();
+
+    std::error_code error;
+    std::filesystem::remove(path, error);
+
+    const auto invalid_path = std::filesystem::temp_directory_path() /
+        ("simple_http_client_missing_" + unique) / "download.bin";
+    CHECK(!SimpleHttpClient::Download(server.url("/ok"), invalid_path.string()));
+    CHECK(!SimpleHttpClient::Download(server.url("/ok"), ""));
 }
 
 void TestDirectTimeout(const TestHttpServer& server) {
@@ -334,6 +361,7 @@ int main() {
 
     try {
         TestDirectRequests(server);
+        TestDownload(server);
         TestDirectTimeout(server);
         TestConcurrentDirectRequests(server);
         TestAsyncRequests(server);

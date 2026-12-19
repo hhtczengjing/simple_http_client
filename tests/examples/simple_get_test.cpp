@@ -4,6 +4,7 @@
 #include <simple_http_client/simple_http_client.h>
 #include <iostream>
 #include <string>
+#include <algorithm>
 
 namespace examples {
 

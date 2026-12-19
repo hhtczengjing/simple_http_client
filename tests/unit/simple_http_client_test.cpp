@@ -9,9 +9,12 @@
 #include <map>
 #include <fstream>
 #include <filesystem>
+#include <ctime>
 
 namespace simple_http_client {
 namespace {
+
+constexpr const char* kUnreachableUrl = "http://127.0.0.1:0";
 
 // Test fixture for SimpleHttpClient tests
 class SimpleHttpClientTest : public ::testing::Test {
@@ -237,7 +240,7 @@ TEST_F(SimpleHttpClientTest, PostWithSpecialCharacters) {
 
     try {
         // Should handle special characters in parameters
-        std::string response = SimpleHttpClient::Post("http://invalid-url", params);
+        std::string response = SimpleHttpClient::Post(kUnreachableUrl, params);
     } catch (const std::exception&) {
         // Expected to fail due to invalid URL, not parameter encoding
     }
@@ -249,7 +252,7 @@ TEST_F(SimpleHttpClientTest, PostWithUnicodeParameters) {
     };
 
     try {
-        std::string response = SimpleHttpClient::Post("http://invalid-url", params);
+        std::string response = SimpleHttpClient::Post(kUnreachableUrl, params);
     } catch (const std::exception&) {
         // Expected to fail due to invalid URL, not encoding issues
     }
@@ -272,7 +275,7 @@ TEST_F(SimpleHttpClientTest, PostWithCustomHeaders) {
 
     try {
         std::string response = SimpleHttpClient::PostWithHeaders(
-            "http://invalid-url", headers, params);
+            kUnreachableUrl, headers, params);
     } catch (const std::exception&) {
         // Expected to fail due to invalid URL
     }
@@ -286,7 +289,7 @@ TEST_F(SimpleHttpClientTest, PostWithEmptyHeaders) {
 
     try {
         std::string response = SimpleHttpClient::PostWithHeaders(
-            "http://invalid-url", headers, params);
+            kUnreachableUrl, headers, params);
     } catch (const std::exception&) {
         // Expected
     }
@@ -297,7 +300,7 @@ TEST_F(SimpleHttpClientTest, PostWithEmptyHeaders) {
 // ============================================================================
 
 TEST_F(SimpleHttpClientTest, GetDetailedResponseStructure) {
-    HttpResponse response = SimpleHttpClient::GetDetailed("http://invalid-url");
+    HttpResponse response = SimpleHttpClient::GetDetailed(kUnreachableUrl);
 
     // Response should always have these fields
     EXPECT_GE(response.status_code, -1);
@@ -309,7 +312,7 @@ TEST_F(SimpleHttpClientTest, PostDetailedResponseStructure) {
     std::map<std::string, std::string> params = {{"key", "value"}};
 
     HttpResponse response = SimpleHttpClient::PostDetailed(
-        "http://invalid-url", params);
+        kUnreachableUrl, params);
 
     // Response should have error or non-2xx status
     EXPECT_TRUE(response.HasError() || !response.IsSuccess());
@@ -322,7 +325,7 @@ TEST_F(SimpleHttpClientTest, PostDetailedWithHeadersResponseStructure) {
     std::map<std::string, std::string> params = {{"key", "value"}};
 
     HttpResponse response = SimpleHttpClient::PostDetailedWithHeaders(
-        "http://invalid-url", headers, params);
+        kUnreachableUrl, headers, params);
 
     // Response should have error or non-2xx status
     EXPECT_TRUE(response.HasError() || !response.IsSuccess());
@@ -335,7 +338,7 @@ TEST_F(SimpleHttpClientTest, PostDetailedWithHeadersResponseStructure) {
 TEST_F(SimpleHttpClientTest, DownloadToInvalidPath) {
     // Try to download to a path that doesn't exist
     bool result = SimpleHttpClient::Download(
-        "http://invalid-url",
+        kUnreachableUrl,
         "/nonexistent/path/file.txt");
 
     // Should return false for invalid URL
@@ -347,7 +350,7 @@ TEST_F(SimpleHttpClientTest, DownloadWithValidPath) {
                            std::to_string(std::time(nullptr)) + ".txt";
 
     bool result = SimpleHttpClient::Download(
-        "http://invalid-url",
+        kUnreachableUrl,
         temp_path);
 
     // Should return false for invalid URL

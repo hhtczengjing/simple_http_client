@@ -1,5 +1,4 @@
-# Tests placeholder - always built
-# dummy_test now includes example-based tests
+# Example-based tests that rely on public internet services.
 add_executable(dummy_test
     unit/dummy_test.cpp
     examples/simple_get_test.cpp
@@ -10,13 +9,21 @@ target_link_libraries(dummy_test PRIVATE simplehttpclient)
 target_include_directories(dummy_test PRIVATE ${CMAKE_SOURCE_DIR}/include)
 target_compile_features(dummy_test PRIVATE cxx_std_17)
 add_test(NAME DummyTest COMMAND dummy_test)
+set_tests_properties(DummyTest PROPERTIES
+    LABELS "external"
+    TIMEOUT 180
+)
 
-# Integration test - no GTest required
+# Placeholder smoke test.
 add_executable(integration_test integration_test.cpp)
 target_link_libraries(integration_test PRIVATE simplehttpclient)
 target_include_directories(integration_test PRIVATE ${CMAKE_SOURCE_DIR}/include)
 target_compile_features(integration_test PRIVATE cxx_std_17)
 add_test(NAME IntegrationTest COMMAND integration_test)
+set_tests_properties(IntegrationTest PROPERTIES
+    LABELS "smoke"
+    TIMEOUT 30
+)
 
 # Reusable loopback HTTP/1.1 test server and standalone manual test tool.
 add_library(http_test_support STATIC
@@ -43,71 +50,69 @@ target_include_directories(http_transport_integration_test PRIVATE
     ${CMAKE_SOURCE_DIR}/include_internal)
 target_compile_features(http_transport_integration_test PRIVATE cxx_std_17)
 add_test(NAME HttpTransportIntegrationTest COMMAND http_transport_integration_test)
-set_tests_properties(HttpTransportIntegrationTest PROPERTIES TIMEOUT 90)
+set_tests_properties(HttpTransportIntegrationTest PROPERTIES
+    LABELS "integration"
+    TIMEOUT 90
+)
 
-# Enable testing
-enable_testing()
+# GoogleTest is optional for downstream users, but this project's test suite
+# requires it. Prefer an installed CONFIG package and fall back to a pinned
+# source checkout so CI works consistently across Linux, macOS and Windows.
+include(GoogleTest)
+find_package(GTest CONFIG QUIET)
 
-# Find GTest
-include(FindPkgConfig)
-pkg_check_modules(GTEST IMPORTED_TARGET gtest_main gtest)
+if(NOT TARGET GTest::gtest_main)
+    message(STATUS "GTest not found - fetching GoogleTest v1.18.0")
+    include(FetchContent)
 
-if(GTEST_FOUND)
-    message(STATUS "GTest found - building GTest-based tests")
+    if(POLICY CMP0135)
+        cmake_policy(SET CMP0135 NEW)
+    endif()
 
-    # Session manager tests
-    add_executable(session_manager_test unit/session_manager_test.cpp)
-    target_link_libraries(session_manager_test
-        PRIVATE
-            simplehttpclient
-            PkgConfig::GTEST
+    set(BUILD_GMOCK ON CACHE BOOL "Build GoogleMock" FORCE)
+    set(INSTALL_GTEST OFF CACHE BOOL "Install GoogleTest" FORCE)
+    set(gtest_force_shared_crt ON CACHE BOOL
+        "Use the same MSVC runtime as the parent project" FORCE)
+
+    FetchContent_Declare(googletest
+        URL https://github.com/google/googletest/archive/refs/tags/v1.18.0.tar.gz
     )
-    target_compile_features(session_manager_test PRIVATE cxx_std_17)
-    add_test(NAME SessionManagerTest COMMAND session_manager_test)
-
-    # Simple HTTP Client tests
-    add_executable(simple_http_client_test unit/simple_http_client_test.cpp)
-    target_link_libraries(simple_http_client_test
-        PRIVATE
-            simplehttpclient
-            PkgConfig::GTEST
-    )
-    target_compile_features(simple_http_client_test PRIVATE cxx_std_17)
-    add_test(NAME SimpleHttpClientTest COMMAND simple_http_client_test)
-
-    # Error handling tests
-    add_executable(error_handling_test unit/error_handling_test.cpp)
-    target_link_libraries(error_handling_test
-        PRIVATE
-            simplehttpclient
-            PkgConfig::GTEST
-    )
-    target_compile_features(error_handling_test PRIVATE cxx_std_17)
-    add_test(NAME ErrorHandlingTest COMMAND error_handling_test)
-
-    # Network utilities tests
-    add_executable(network_util_test unit/network_util_test.cpp)
-    target_link_libraries(network_util_test
-        PRIVATE
-            simplehttpclient
-            PkgConfig::GTEST
-    )
-    target_compile_features(network_util_test PRIVATE cxx_std_17)
-    add_test(NAME NetworkUtilTest COMMAND network_util_test)
-
-    # API coverage tests
-    add_executable(api_coverage_test unit/api_coverage_test.cpp)
-    target_link_libraries(api_coverage_test
-        PRIVATE
-            simplehttpclient
-            PkgConfig::GTEST
-    )
-    target_compile_features(api_coverage_test PRIVATE cxx_std_17)
-    add_test(NAME APICoverageTest COMMAND api_coverage_test)
-
-else()
-    message(STATUS "GTest not found - GTest-based tests will not be built")
-    message(STATUS "To build full test suite, install Google Test:")
-    message(STATUS "  macOS: brew install googletest")
-    message(STATUS "  Ubuntu: sudo apt-get install libgtest-dev")
+    FetchContent_MakeAvailable(googletest)
 endif()
+
+if(TARGET GTest::gmock)
+    set(SIMPLEHTTPCLIENT_GMOCK_TARGET GTest::gmock)
+elseif(TARGET gmock)
+    set(SIMPLEHTTPCLIENT_GMOCK_TARGET gmock)
+else()
+    set(SIMPLEHTTPCLIENT_GMOCK_TARGET "")
+endif()
+
+function(simplehttpclient_add_gtest target source)
+    add_executable(${target} ${source})
+    target_link_libraries(${target} PRIVATE
+        simplehttpclient
+        GTest::gtest_main
+        ${SIMPLEHTTPCLIENT_GMOCK_TARGET}
+    )
+    target_include_directories(${target} PRIVATE ${CMAKE_SOURCE_DIR}/include)
+    target_compile_features(${target} PRIVATE cxx_std_17)
+
+    set(discover_args DISCOVERY_TIMEOUT 30)
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.18")
+        list(APPEND discover_args DISCOVERY_MODE PRE_TEST)
+    endif()
+
+    gtest_discover_tests(${target}
+        ${discover_args}
+        PROPERTIES
+            LABELS "unit"
+            TIMEOUT 60
+    )
+endfunction()
+
+simplehttpclient_add_gtest(session_manager_test unit/session_manager_test.cpp)
+simplehttpclient_add_gtest(simple_http_client_test unit/simple_http_client_test.cpp)
+simplehttpclient_add_gtest(error_handling_test unit/error_handling_test.cpp)
+simplehttpclient_add_gtest(network_util_test unit/network_util_test.cpp)
+simplehttpclient_add_gtest(api_coverage_test unit/api_coverage_test.cpp)

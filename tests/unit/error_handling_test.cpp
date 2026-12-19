@@ -8,6 +8,7 @@
 #include <simple_http_client/net_errors.h>
 #include <string>
 #include <map>
+#include <climits>
 
 namespace simple_http_client {
 namespace {

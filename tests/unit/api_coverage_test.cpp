@@ -11,6 +11,8 @@
 namespace simple_http_client {
 namespace {
 
+constexpr const char* kUnreachableUrl = "http://127.0.0.1:0";
+
 // Test fixture for API coverage tests
 class APICoverageTest : public ::testing::Test {
 protected:
@@ -41,7 +43,7 @@ protected:
 TEST_F(APICoverageTest, GetMethodBasic) {
     // Test that Get method can be called (will fail due to invalid URL)
     try {
-        std::string response = SimpleHttpClient::Get("http://invalid.local");
+        std::string response = SimpleHttpClient::Get(kUnreachableUrl);
         // May succeed with empty response or fail
         EXPECT_TRUE(true);
     } catch (const std::exception&) {
@@ -59,7 +61,7 @@ TEST_F(APICoverageTest, GetMethodWithEmptyURL) {
 }
 
 TEST_F(APICoverageTest, GetDetailedMethod) {
-    HttpResponse response = SimpleHttpClient::GetDetailed("http://invalid.local");
+    HttpResponse response = SimpleHttpClient::GetDetailed(kUnreachableUrl);
     // Should return a response object (error or success)
     EXPECT_GE(response.status_code, -1);
 }
@@ -76,7 +78,7 @@ TEST_F(APICoverageTest, GetDetailedWithEmptyURL) {
 TEST_F(APICoverageTest, PostWithParams) {
     auto params = CreateSimpleParams();
     try {
-        std::string response = SimpleHttpClient::Post("http://invalid.local", params);
+        std::string response = SimpleHttpClient::Post(kUnreachableUrl, params);
         EXPECT_TRUE(true);
     } catch (const std::exception&) {
         EXPECT_TRUE(true);
@@ -86,7 +88,7 @@ TEST_F(APICoverageTest, PostWithParams) {
 TEST_F(APICoverageTest, PostWithEmptyParams) {
     std::map<std::string, std::string> params;
     try {
-        std::string response = SimpleHttpClient::Post("http://invalid.local", params);
+        std::string response = SimpleHttpClient::Post(kUnreachableUrl, params);
         EXPECT_TRUE(true);
     } catch (const std::exception&) {
         EXPECT_TRUE(true);
@@ -100,7 +102,7 @@ TEST_F(APICoverageTest, PostWithManyParams) {
     }
 
     try {
-        std::string response = SimpleHttpClient::Post("http://invalid.local", params);
+        std::string response = SimpleHttpClient::Post(kUnreachableUrl, params);
         EXPECT_TRUE(true);
     } catch (const std::exception&) {
         EXPECT_TRUE(true);
@@ -109,13 +111,13 @@ TEST_F(APICoverageTest, PostWithManyParams) {
 
 TEST_F(APICoverageTest, PostDetailedWithParams) {
     auto params = CreateSimpleParams();
-    HttpResponse response = SimpleHttpClient::PostDetailed("http://invalid.local", params);
+    HttpResponse response = SimpleHttpClient::PostDetailed(kUnreachableUrl, params);
     EXPECT_GE(response.status_code, -1);
 }
 
 TEST_F(APICoverageTest, PostDetailedWithEmptyParams) {
     std::map<std::string, std::string> params;
-    HttpResponse response = SimpleHttpClient::PostDetailed("http://invalid.local", params);
+    HttpResponse response = SimpleHttpClient::PostDetailed(kUnreachableUrl, params);
     EXPECT_GE(response.status_code, -1);
 }
 
@@ -129,7 +131,7 @@ TEST_F(APICoverageTest, PostWithHeadersAndParams) {
 
     try {
         std::string response = SimpleHttpClient::PostWithHeaders(
-            "http://invalid.local", headers, params);
+            kUnreachableUrl, headers, params);
         EXPECT_TRUE(true);
     } catch (const std::exception&) {
         EXPECT_TRUE(true);
@@ -142,7 +144,7 @@ TEST_F(APICoverageTest, PostWithEmptyHeaders) {
 
     try {
         std::string response = SimpleHttpClient::PostWithHeaders(
-            "http://invalid.local", headers, params);
+            kUnreachableUrl, headers, params);
         EXPECT_TRUE(true);
     } catch (const std::exception&) {
         EXPECT_TRUE(true);
@@ -158,7 +160,7 @@ TEST_F(APICoverageTest, PostWithManyHeaders) {
 
     try {
         std::string response = SimpleHttpClient::PostWithHeaders(
-            "http://invalid.local", headers, params);
+            kUnreachableUrl, headers, params);
         EXPECT_TRUE(true);
     } catch (const std::exception&) {
         EXPECT_TRUE(true);
@@ -170,7 +172,7 @@ TEST_F(APICoverageTest, PostDetailedWithHeaders) {
     auto params = CreateSimpleParams();
 
     HttpResponse response = SimpleHttpClient::PostDetailedWithHeaders(
-        "http://invalid.local", headers, params);
+        kUnreachableUrl, headers, params);
     EXPECT_GE(response.status_code, -1);
 }
 
@@ -179,7 +181,7 @@ TEST_F(APICoverageTest, PostDetailedWithHeadersEmptyHeaders) {
     auto params = CreateSimpleParams();
 
     HttpResponse response = SimpleHttpClient::PostDetailedWithHeaders(
-        "http://invalid.local", headers, params);
+        kUnreachableUrl, headers, params);
     EXPECT_GE(response.status_code, -1);
 }
 
@@ -188,7 +190,7 @@ TEST_F(APICoverageTest, PostDetailedWithHeadersEmptyParams) {
     std::map<std::string, std::string> params;
 
     HttpResponse response = SimpleHttpClient::PostDetailedWithHeaders(
-        "http://invalid.local", headers, params);
+        kUnreachableUrl, headers, params);
     EXPECT_GE(response.status_code, -1);
 }
 
@@ -197,7 +199,7 @@ TEST_F(APICoverageTest, PostDetailedWithHeadersEmptyBoth) {
     std::map<std::string, std::string> params;
 
     HttpResponse response = SimpleHttpClient::PostDetailedWithHeaders(
-        "http://invalid.local", headers, params);
+        kUnreachableUrl, headers, params);
     EXPECT_GE(response.status_code, -1);
 }
 
@@ -207,7 +209,7 @@ TEST_F(APICoverageTest, PostDetailedWithHeadersEmptyBoth) {
 
 TEST_F(APICoverageTest, DownloadBasic) {
     bool result = SimpleHttpClient::Download(
-        "http://invalid.local",
+        kUnreachableUrl,
         "/tmp/test_download.bin");
 
     // Should return false (invalid URL)
@@ -220,20 +222,20 @@ TEST_F(APICoverageTest, DownloadWithEmptyURL) {
 }
 
 TEST_F(APICoverageTest, DownloadWithEmptyPath) {
-    bool result = SimpleHttpClient::Download("http://invalid.local", "");
+    bool result = SimpleHttpClient::Download(kUnreachableUrl, "");
     EXPECT_FALSE(result);
 }
 
 TEST_F(APICoverageTest, DownloadWithRelativePath) {
     bool result = SimpleHttpClient::Download(
-        "http://invalid.local",
+        kUnreachableUrl,
         "relative/path/file.bin");
     EXPECT_FALSE(result);
 }
 
 TEST_F(APICoverageTest, DownloadWithAbsolutePath) {
     bool result = SimpleHttpClient::Download(
-        "http://invalid.local",
+        kUnreachableUrl,
         "/tmp/libnetclient_test_download.bin");
     EXPECT_FALSE(result);
 }
@@ -350,7 +352,7 @@ TEST_F(APICoverageTest, ParamsWithSpaces) {
     };
 
     try {
-        SimpleHttpClient::Post("http://invalid.local", params);
+        SimpleHttpClient::Post(kUnreachableUrl, params);
         EXPECT_TRUE(true);
     } catch (...) {
         EXPECT_TRUE(true);
@@ -365,7 +367,7 @@ TEST_F(APICoverageTest, ParamsWithSpecialChars) {
     };
 
     try {
-        SimpleHttpClient::Post("http://invalid.local", params);
+        SimpleHttpClient::Post(kUnreachableUrl, params);
         EXPECT_TRUE(true);
     } catch (...) {
         EXPECT_TRUE(true);
@@ -382,7 +384,7 @@ TEST_F(APICoverageTest, HeadersWithMultipleValues) {
     auto params = CreateSimpleParams();
 
     try {
-        SimpleHttpClient::PostWithHeaders("http://invalid.local", headers, params);
+        SimpleHttpClient::PostWithHeaders(kUnreachableUrl, headers, params);
         EXPECT_TRUE(true);
     } catch (...) {
         EXPECT_TRUE(true);
