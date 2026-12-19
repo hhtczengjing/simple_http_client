@@ -204,7 +204,7 @@ void TestAsyncRequests(const TestHttpServer& server) {
     auto all_future = all_done.get_future();
     for (int i = 0; i < kCount; ++i) {
         SimpleHttpClient::GetAsync(server.url("/ok"),
-            [&completed, &all_done](const HttpResponse& response) {
+            [&completed, &all_done, kCount](const HttpResponse& response) {
                 if (response.status_code == 200)
                     ++completed;
                 if (completed.load() == kCount) {
