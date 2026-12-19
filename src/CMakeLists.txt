@@ -4,23 +4,25 @@ set(SIMPLEHTTPCLIENT_SOURCES
     core/curl_network_session.cpp
     session/curl_network_session_manager_uv.cpp
     session/session_manager_factory.cpp
+    session/http_trans_thread.cpp
     event_loop/libuv_message_loop.cpp
-    internal/message_pump.cpp
+    event_loop/http_task_runner.cpp
     base/net_util.cpp
     base/net_errors.cpp
     base/io_buffer.cpp
     base/address_list.cpp
     base/ip_endpoint.cpp
     internal/file_util.cpp
+    internal/http_callback_dispatcher.cpp
     simple_http_client.cpp
+    http_operation.cpp
     http_request_sync.cpp
     http_request_async.cpp
 )
 
-# Windows version is Windows-specific and not supported on other platforms
-if(WIN32)
-    list(APPEND SIMPLEHTTPCLIENT_SOURCES session/curl_network_session_manager_win.cpp)
-endif()
+# The UV session manager is used on every supported platform. The legacy
+# curl_network_session_manager_win.cpp depends on the unavailable NBase thread
+# layer and is intentionally not part of the build.
 
 if(SIMPLEHTTPCLIENT_SHARED_LIBS)
     add_library(simplehttpclient SHARED ${SIMPLEHTTPCLIENT_SOURCES})
@@ -42,6 +44,7 @@ target_link_libraries(simplehttpclient
     PUBLIC
         CURL::libcurl
         PkgConfig::LIBUV
+        Threads::Threads
     PRIVATE
         $<$<BOOL:${SIMPLEHTTPCLIENT_WITH_SSL}>:OpenSSL::SSL>
         $<$<BOOL:${SIMPLEHTTPCLIENT_WITH_SSL}>:OpenSSL::Crypto>

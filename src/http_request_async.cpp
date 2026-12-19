@@ -1,95 +1,82 @@
 //
 // Internal Asynchronous HTTP Request Implementation
+//
 
 #include "../include_internal/http_request_async.h"
-#include "../include_internal/http_request_sync.h"
-#include <simple_http_client/http_response.h>
+#include "http_operation.h"
+#include "http_trans_thread.h"
 
-#include <uv.h>
+#include <simple_http_client/curl_http_request.h>
+#include <simple_http_client/simple_http_client.h>
+
+#include <atomic>
 #include <memory>
+#include <string>
 
 namespace simple_http_client {
 
-// Internal structure for async work context
-struct AsyncWorkContext {
-    std::string url;
-    std::map<std::string, std::string> headers;
-    std::map<std::string, std::string> params;
-    bool is_post;
-    AsyncCallback callback;
-    HttpRequestSync::Response response;
-    uv_work_t req;
-};
+extern std::atomic<long> g_timeout_ms;
 
-// Work callback - executed in libuv thread pool
-static void AsyncWorkCallback(uv_work_t* req) {
-    AsyncWorkContext* ctx = static_cast<AsyncWorkContext*>(req->data);
-    try {
-        HttpRequestSync sync_req;
-        ctx->response = sync_req.Execute(ctx->url,
-                                        &ctx->headers,
-                                        &ctx->params,
-                                        ctx->is_post);
-    } catch (const std::exception& e) {
-        ctx->response.error_message = e.what();
-    }
-}
-
-// After work callback - executed in main loop
-static void AsyncAfterWorkCallback(uv_work_t* req, int status) {
-    AsyncWorkContext* ctx = static_cast<AsyncWorkContext*>(req->data);
-
-    HttpResponse result;
-    result.status_code = ctx->response.status_code;
-    result.body = ctx->response.body;
-    result.headers = ctx->response.headers;
-    result.error_message = ctx->response.error_message;
-
-    if (status != 0) {
-        result.error_message = "Async work cancelled or failed";
-    }
-
-    try {
-        ctx->callback(result);
-    } catch (const std::exception& e) {
-        // Callback execution failed, silently ignore
-    }
-
-    delete ctx;
-}
-
-// Helper function to execute async request
 void HttpRequestAsync::Execute(
     const std::string& url,
     const std::map<std::string, std::string>* headers,
     const std::map<std::string, std::string>* params,
     bool is_post,
     const AsyncCallback& callback) {
+    if (!callback)
+        return;
 
-    AsyncWorkContext* ctx = new AsyncWorkContext();
-    ctx->url = url;
-    if (headers) {
-        ctx->headers = *headers;
-    }
-    if (params) {
-        ctx->params = *params;
-    }
-    ctx->is_post = is_post;
-    ctx->callback = callback;
-    ctx->req.data = ctx;
+    auto state = std::make_shared<HttpOperationState>();
+    state->callback = callback;
 
-    // Queue work to libuv thread pool
-    uv_loop_t* loop = uv_default_loop();
-    if (uv_queue_work(loop, &ctx->req, AsyncWorkCallback, AsyncAfterWorkCallback) != 0) {
-        // If queue failed, execute the error callback
-        HttpResponse result;
-        result.error_message = "Failed to queue async work";
-        try {
-            callback(result);
-        } catch (const std::exception& e) {
-            // Callback execution failed, silently ignore
+    try {
+        auto request = std::make_shared<net::CurlHttpRequest>(
+            url,
+            [state](const std::shared_ptr<std::string>& content,
+                    bool succeeded,
+                    int code) {
+                CompleteHttpOperation(state, content, succeeded, code);
+            },
+            nullptr,
+            nullptr,
+            nullptr,
+            is_post);
+
+        state->request = request;
+
+        if (headers != nullptr) {
+            for (const auto& header : *headers)
+                request->AddHeaderField(header.first, header.second);
         }
-        delete ctx;
+
+        if (is_post && params != nullptr) {
+            // Match the synchronous API: form parameters are URL-encoded,
+            // not multipart/form-data.
+            const std::string body = EncodeFormRequestBody(*params);
+            request->SetPostFields(body.data(), body.size());
+        }
+
+        request->SetTimeout(
+            g_timeout_ms.load(std::memory_order_relaxed));
+        request->SetCaBundleFile(SimpleHttpClient::GetCaBundleFile());
+
+        if (!net::HttpTransThread::GetInstance().AddSession(request)) {
+            CompleteHttpOperation(state, nullptr, false, CURLE_FAILED_INIT);
+        }
+    } catch (const std::exception& error) {
+        HttpResponse response;
+        response.error_message = error.what();
+        try {
+            callback(response);
+        } catch (...) {
+        }
+    } catch (...) {
+        HttpResponse response;
+        response.error_message = "Unknown error starting async request";
+        try {
+            callback(response);
+        } catch (...) {
+        }
     }
 }
 
@@ -99,10 +86,7 @@ void HttpRequestAsync::ExecuteDetailed(
     const std::map<std::string, std::string>* params,
     bool is_post,
     const AsyncCallback& callback) {
-
-    // Same implementation as Execute for consistency
     Execute(url, headers, params, is_post, callback);
 }
 
 } // namespace simple_http_client
-

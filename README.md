@@ -4,7 +4,7 @@
 
 ## 核心特性
 
-- 🚀 **高性能**：通过 libuv 的线程池实现异步操作
+- 🚀 **高性能**：专用 libuv HTTP 事件线程，异步回调在独立回调线程执行
 - 🔄 **双 API**：同步（阻塞）和异步（非阻塞）接口都支持
 - 🛡️ **安全异步**：完整的生命周期管理，无线程爆炸问题
 - 📦 **跨平台**：支持 Linux、macOS 和 Windows
@@ -31,7 +31,7 @@ cmake --install build
 using namespace simple_http_client;
 
 int main() {
-    auto response = SimpleHttpClient::Get("https://api.example.com/data");
+    auto response = SimpleHttpClient::GetDetailed("https://api.example.com/data");
 
     if (response.IsSuccessful()) {
         std::cout << response.GetBody() << std::endl;
@@ -78,8 +78,8 @@ HttpResponse response = SimpleHttpClient::Post(url, params);
 // POST 请求（自定义请求头）
 HttpResponse response = SimpleHttpClient::PostWithHeaders(url, headers, params);
 
-// 下载文件
-HttpResponse response = SimpleHttpClient::Download(url, save_path);
+// 下载文件（成功返回 true）
+bool downloaded = SimpleHttpClient::Download(url, save_path);
 ```
 
 ### 异步方法
@@ -87,6 +87,7 @@ HttpResponse response = SimpleHttpClient::Download(url, save_path);
 ```cpp
 // 异步 GET
 SimpleHttpClient::GetAsync(url, [](const HttpResponse& resp) {
+    // 回调运行在内部回调线程，而非提交请求的线程或 curl I/O 线程
     std::cout << resp.GetBody() << std::endl;
 });
 
@@ -104,6 +105,9 @@ SimpleHttpClient::SetTimeout(30000);  // 30 秒
 
 // 获取当前超时
 int timeout_ms = SimpleHttpClient::GetTimeout();
+
+// 可选：使用自定义 PEM CA（私有 CA / 测试环境）；传空字符串恢复默认
+SimpleHttpClient::SetCaBundleFile("/path/to/ca.pem");
 ```
 
 ## 响应处理

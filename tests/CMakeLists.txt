@@ -18,6 +18,33 @@ target_include_directories(integration_test PRIVATE ${CMAKE_SOURCE_DIR}/include)
 target_compile_features(integration_test PRIVATE cxx_std_17)
 add_test(NAME IntegrationTest COMMAND integration_test)
 
+# Reusable loopback HTTP/1.1 test server and standalone manual test tool.
+add_library(http_test_support STATIC
+    support/test_http_server.cpp
+    support/test_certificate.cpp)
+target_include_directories(http_test_support PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/support)
+target_compile_features(http_test_support PUBLIC cxx_std_17)
+target_link_libraries(http_test_support PUBLIC
+    Threads::Threads OpenSSL::SSL OpenSSL::Crypto)
+if(WIN32)
+    target_link_libraries(http_test_support PUBLIC ws2_32)
+endif()
+
+add_executable(http_test_server support/http_test_server_main.cpp)
+target_link_libraries(http_test_server PRIVATE http_test_support)
+target_compile_features(http_test_server PRIVATE cxx_std_17)
+
+# Deterministic loopback HTTP coverage for sync/async/manager lifecycles.
+add_executable(http_transport_integration_test http_transport_integration_test.cpp)
+target_link_libraries(http_transport_integration_test
+    PRIVATE simplehttpclient http_test_support)
+target_include_directories(http_transport_integration_test PRIVATE
+    ${CMAKE_SOURCE_DIR}/include_internal)
+target_compile_features(http_transport_integration_test PRIVATE cxx_std_17)
+add_test(NAME HttpTransportIntegrationTest COMMAND http_transport_integration_test)
+set_tests_properties(HttpTransportIntegrationTest PROPERTIES TIMEOUT 90)
+
 # Enable testing
 enable_testing()
 

@@ -114,7 +114,10 @@ public:
 
 	const std::string& response_head() const;
 
-	
+	// HTTP status parsed from the response status/header lines.
+	int http_status() const { return response_code_; }
+
+
 protected:
 	// Called immediately after the easy handle created
 	// You can do `curl_easy_setopt` work as you like,
@@ -166,6 +169,7 @@ protected:
 	double upload_size_;
 	double download_speed_;
 	double upload_speed_;
+	bool completion_notified_ = false;
 
 	// Prevent copying
 	CurlHttpRequest(const CurlHttpRequest&) = delete;

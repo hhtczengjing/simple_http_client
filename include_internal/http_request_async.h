@@ -19,7 +19,7 @@ namespace simple_http_client {
 
 // Callback type for async operations
 // Parameters: HttpResponse (contains status_code, body, headers, error_message)
-// Note: Callback is invoked in the context of libuv's event loop
+// Note: Callback is invoked on an internal callback thread.
 using AsyncCallback = std::function<void(const HttpResponse&)>;
 
 // Helper class for async HTTP requests - uses libuv thread pool

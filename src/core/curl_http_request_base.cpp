@@ -39,16 +39,19 @@ static size_t ReadOSFile(void *ptr, size_t size, size_t nmemb, void *userdata)
 	if (fread(ptr, 1, bytes_to_read, handle_list->front()) == bytes_to_read)
 		return bytes_to_read;
 
-	int error = errno;
+	const int error = errno;
+	FILE* file = handle_list->front();
+	const bool reached_eof = feof(file) != 0;
+	const bool read_failed = ferror(file) != 0;
 
 	// We automatically remove the file handle when EOF is met
-	// or an error occurred
-	fclose(handle_list->front());
+	// or an error occurred.
+	fclose(file);
 	handle_list->pop_front();
 
-	if (feof(handle_list->front())) {
+	if (reached_eof && !read_failed)
 		return 0;
-	}
+
 	LOG_ERR("Read file failed: ") << error << "\n";
 	return CURL_READFUNC_ABORT; // on error
 }
@@ -66,7 +69,8 @@ CurlHttpRequestBase::CurlHttpRequestBase(const std::string &url, bool post)
 	  form_post_(NULL),
 	  form_post_last_(NULL),
 	  timeout_ms_(0),
-	  ipresolve_(CURL_IPRESOLVE_WHATEVER)
+	  ipresolve_(CURL_IPRESOLVE_WHATEVER),
+	  error_buffer_{}
 {
 
 }
@@ -315,6 +319,11 @@ void CurlHttpRequestBase::SetTimeout(long timeout_ms)
 	timeout_ms_ = timeout_ms;
 }
 
+void CurlHttpRequestBase::SetCaBundleFile(const std::string& ca_file)
+{
+	ca_bundle_file_ = ca_file;
+}
+
 void CurlHttpRequestBase::SetLowSpeed(long low_speed_limit, long low_speed_time)
 {
 	if (low_speed_limit < 1)
@@ -500,6 +509,10 @@ bool CurlHttpRequestBase::OnEasyHandleCreated()
 	curl_easy_setopt(easy_handle_, CURLOPT_URL, url_.c_str());
 	curl_easy_setopt(easy_handle_, CURLOPT_HTTPHEADER, header_list_);
 	curl_easy_setopt(easy_handle_, CURLOPT_SSL_VERIFYPEER, false);
+	if (!ca_bundle_file_.empty()) {
+		curl_easy_setopt(easy_handle_, CURLOPT_CAINFO,
+						 ca_bundle_file_.c_str());
+	}
 	curl_easy_setopt(easy_handle_, CURLOPT_MAXREDIRS, 20);//设置重定向的最大次数	  
 	curl_easy_setopt(easy_handle_, CURLOPT_AUTOREFERER, 1);// 设置自动设置refer字段
 	curl_easy_setopt(easy_handle_, CURLOPT_FOLLOWLOCATION, 1);//设置301、302跳转跟随location

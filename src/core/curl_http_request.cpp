@@ -7,9 +7,18 @@
 
 #include "simple_http_client/curl_http_request.h"
 
-#include <iostream>
 #include <chrono>
-#include <cassert>
+#include <codecvt>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <iostream>
+#include <locale>
+#include <utility>
+
+#ifndef _WIN32
+#include <sys/types.h>
+#endif
 
 // Windows-specific headers
 #if defined(_WIN32) || defined(_WIN64)
@@ -22,8 +31,44 @@
 #define LOG_INFO(msg) std::cout << "INFO: " << msg
 #define LOG_DEB(msg) std::cout << "DEBUG: " << msg
 
+namespace {
 
+std::filesystem::path ToFileSystemPath(const std::wstring& path)
+{
+#ifdef _WIN32
+	return std::filesystem::path(path);
+#else
+	std::wstring_convert<std::codecvt_utf8<wchar_t>> converter;
+	return std::filesystem::path(converter.to_bytes(path));
+#endif
+}
 
+void EnsureParentDirectory(const std::filesystem::path& path)
+{
+	const auto parent = path.parent_path();
+	if (!parent.empty()) {
+		std::error_code error;
+		std::filesystem::create_directories(parent, error);
+	}
+}
+
+FILE* OpenBinaryFile(const std::filesystem::path& path,
+					 const char* posix_mode,
+					 const wchar_t* windows_mode)
+{
+#ifdef _WIN32
+	(void)posix_mode;
+	FILE* file = nullptr;
+	if (_wfopen_s(&file, path.c_str(), windows_mode) != 0)
+		return nullptr;
+	return file;
+#else
+	(void)windows_mode;
+	return fopen(path.c_str(), posix_mode);
+#endif
+}
+
+} // namespace
 
 
 namespace net
@@ -38,30 +83,45 @@ size_t CurlHttpRequest::WriteHeader(void* ptr,
 	size_t count,
 	void* param)
 {
-	size_t bytes_to_store = size * count;
-	CurlHttpRequest *request = static_cast<CurlHttpRequest *>(param);
-	if (bytes_to_store > 0)
-	{
-		request->rsp_head_.append(static_cast<char *>(ptr));
-		if (*request->rsp_head_.rbegin() != '\n')
-			request->rsp_head_.append("\r\n");
-	}
-	if (request->response_code_ == 0)
-	{
-		std::string response_code;
-		response_code.append(static_cast<char *>(ptr), bytes_to_store);
-		auto first_space_pos = response_code.find(" ");
-		assert(first_space_pos > 0);
-		if (first_space_pos > 0) {
-			auto second_space_pos = response_code.find(" ", first_space_pos + 1);
-			assert(second_space_pos > 0);
-			if (second_space_pos > 0) {
-				response_code = response_code.substr(first_space_pos + 1, second_space_pos - first_space_pos - 1);
-				request->response_code_ = atoi(response_code.c_str());
+	try {
+		if (ptr == nullptr || param == nullptr)
+			return 0;
+		if (size != 0 && count > static_cast<size_t>(-1) / size)
+			return 0;
+
+		const size_t bytes_to_store = size * count;
+		CurlHttpRequest *request = static_cast<CurlHttpRequest *>(param);
+		auto* bytes = static_cast<const char*>(ptr);
+		if (bytes_to_store > 0)
+		{
+			// curl supplies a byte count; the buffer is not necessarily
+			// NUL-terminated.
+			request->rsp_head_.append(bytes, bytes_to_store);
+			if (bytes[bytes_to_store - 1] != '\n')
+				request->rsp_head_.append("\r\n");
+		}
+
+		if (bytes_to_store >= 5 && memcmp(bytes, "HTTP/", 5) == 0)
+		{
+			request->response_code_ = 0;
+			const std::string status_line(bytes, bytes_to_store);
+			const size_t first_space = status_line.find(' ');
+			if (first_space != std::string::npos) {
+				const size_t second_space =
+					status_line.find(' ', first_space + 1);
+				if (second_space != std::string::npos &&
+					second_space > first_space + 1) {
+					const std::string code = status_line.substr(
+						first_space + 1,
+						second_space - first_space - 1);
+					request->response_code_ = atoi(code.c_str());
+				}
 			}
 		}
+		return bytes_to_store;
+	} catch (...) {
+		return 0;
 	}
-	return bytes_to_store;
 }
 const std::string& CurlHttpRequest::response_head() const
 {
@@ -140,10 +200,21 @@ size_t CurlHttpRequest::WriteMemory(void* ptr,
 									size_t count,
 									void* param)
 {
-	size_t bytes_to_store = size * count;
-	CurlHttpRequest *request = static_cast<CurlHttpRequest *>(param);
-	request->content_->append(static_cast<char *>(ptr), bytes_to_store);
-	return bytes_to_store;
+	try {
+		if (ptr == nullptr || param == nullptr)
+			return 0;
+		if (size != 0 && count > static_cast<size_t>(-1) / size)
+			return 0;
+
+		const size_t bytes_to_store = size * count;
+		CurlHttpRequest *request = static_cast<CurlHttpRequest *>(param);
+		if (!request->content_)
+			return 0;
+		request->content_->append(static_cast<char *>(ptr), bytes_to_store);
+		return bytes_to_store;
+	} catch (...) {
+		return 0;
+	}
 }
 
 int CurlHttpRequest::ProgressCB(
@@ -274,88 +345,74 @@ bool CurlHttpRequest::OnEasyHandleCreated()
 
 bool CurlHttpRequest::OpenFileForWrite()
 {
-	if (!file_handle_) {
-		// create the directory first
-		std::wstring directory;
-		// Note: FilePathApartDirectory and CreateDirectory removed - platform-specific
-		// For cross-platform compatibility, directories should be created via std::filesystem
-		// or platform-specific calls if needed
+	if (file_handle_)
+		return true;
 
-		// Placeholder: skip directory creation for now
-		std::cerr << "WARNING: Directory creation not implemented\n";
-
-		file_handle_.reset(nullptr); // Placeholder - nbase::OpenFile not available
-		if (!file_handle_) {
-#if defined(COMPILER_MSVC)
-			std::cerr << "ERROR: Open local file failed, " << errno << "\n";
-#else
-			std::cerr << "ERROR: Open local file failed, " << errno << "\n";
-#endif
+	try {
+		const auto path = ToFileSystemPath(download_file_path_);
+		EnsureParentDirectory(path);
+		FILE* file = OpenBinaryFile(path, "wb", L"wb");
+		if (file == nullptr) {
+			std::cerr << "ERROR: Open local file failed: " << path.string() << "\n";
 			return false;
 		}
+		file_handle_.reset(file);
+		return true;
+	} catch (...) {
+		return false;
 	}
-	return true;
 }
 
 bool CurlHttpRequest::OpenFileForRangeWrite()
 {
-	// open temp file for downloading
-	if (!file_handle_) {
-		std::wstring temp_path = download_file_path_;
-		temp_path.append(L".tmp");
-		// create the directory first
-		std::wstring directory;
-		// Note: FilePathApartDirectory and CreateDirectory removed - platform-specific
-		// For cross-platform compatibility, directories should be created via std::filesystem
-		// or platform-specific calls if needed
-
-		file_handle_.reset(nullptr); // Placeholder - nbase::OpenFile not available
+	try {
 		if (!file_handle_) {
-#if defined(COMPILER_MSVC)
-			std::cerr << "ERROR: Open local file failed\n";
-#else
-			std::cerr << "ERROR: Open local file failed\n";
-#endif
-			return false;
-		}
+			const auto path =
+				ToFileSystemPath(download_file_path_ + L".tmp");
+			EnsureParentDirectory(path);
 
-		if( range_start_ >= 0)
-		{
+			FILE* file = OpenBinaryFile(path, "r+b", L"r+b");
+			if (file == nullptr)
+				file = OpenBinaryFile(path, "w+b", L"w+b");
+			if (file == nullptr) {
+				std::cerr << "ERROR: Open local file failed: "
+						  << path.string() << "\n";
+				return false;
+			}
+			file_handle_.reset(file);
+
+			if (range_start_ >= 0) {
 #ifdef _WIN32
-			if(_fseeki64(file_handle_.get(), range_start_, SEEK_SET) != 0) {
+				const int seek_result =
+					_fseeki64(file_handle_.get(), range_start_, SEEK_SET);
 #else
-			if(fseek(file_handle_.get(), (long)range_start_, SEEK_SET) != 0) {
+				const int seek_result =
+					fseeko(file_handle_.get(),
+						   static_cast<off_t>(range_start_), SEEK_SET);
 #endif
-#if defined(COMPILER_MSVC)
-				std::cerr << "ERROR: Seek local file failed, seek position: " << range_start_ << "\n";
-#else
-				std::cerr << "ERROR: Seek local file failed, seek position: " << range_start_ << "\n";
-#endif
+				if (seek_result != 0) {
+					std::cerr << "ERROR: Seek local file failed, position: "
+							  << range_start_ << "\n";
+				}
 			}
 		}
-	}
 
-	// create or open cfg file for recoding downloaded size
-	// in order to support continuing transferring from breakpoint
-	if(!cfg_file_handle_){
-		std::wstring cfg_path = download_file_path_;
-		cfg_path.append(L".cfg");
-		// create the directory first
-		std::wstring directory;
-		// Note: FilePathApartDirectory and CreateDirectory removed - platform-specific
-
-		cfg_file_handle_.reset(nullptr); // Placeholder - nbase::OpenFile not available
 		if (!cfg_file_handle_) {
-#if defined(COMPILER_MSVC)
-			std::cerr << "ERROR: Open cfg file failed\n";
-#else
-			std::cerr << "ERROR: Open cfg file failed\n";
-#endif
-			return false;
+			const auto cfg_path =
+				ToFileSystemPath(download_file_path_ + L".cfg");
+			EnsureParentDirectory(cfg_path);
+			FILE* cfg_file = OpenBinaryFile(cfg_path, "w+b", L"w+b");
+			if (cfg_file == nullptr) {
+				std::cerr << "ERROR: Open cfg file failed: "
+						  << cfg_path.string() << "\n";
+				return false;
+			}
+			cfg_file_handle_.reset(cfg_file);
 		}
+		return true;
+	} catch (...) {
+		return false;
 	}
-
-	return true;
 }
 
 size_t CurlHttpRequest::WriteCfgFile()
@@ -446,57 +503,48 @@ void CurlHttpRequest::OnError()
 
 void CurlHttpRequest::NotifyCompletion()
 {
+	if (completion_notified_)
+		return;
+	completion_notified_ = true;
+
+	const bool succeed = download_ok();
+	if (!succeed &&
+		(response_code_ == 200 || response_code_ == 206 ||
+		 response_code_ == 0)) {
+		// Preserve the transport error when no valid HTTP status is available.
+		response_code_ = static_cast<int>(result_);
+	}
+
 	if (transfer_callback_)
 	{
-		TransferCallback cb = transfer_callback_;
+		TransferCallback cb = std::move(transfer_callback_);
 		transfer_callback_ = nullptr;
-
-		if (callback_message_loop_ != nullptr) {
-			// Note: nbase::Bind removed - message loop posting not available
-			// Callbacks are executed directly on current thread
+		try {
 			cb(upload_size_, upload_speed_, download_size_, download_speed_);
-		}
-		else {
-			cb(upload_size_, upload_speed_, download_size_, download_speed_);
+		} catch (...) {
 		}
 	}
 
 	if (memory_) {
-		if (!content_callback_)
-			return;
-		ContentCallback cb = content_callback_;
-		content_callback_ = nullptr;
-
-		bool succeed_ = download_ok();
-		if (!succeed_
-			&& (response_code_ == 200 || response_code_ == 206 || response_code_ == 0))//到达设置的超时时间条件CURLOPT_LOW_SPEED_TIME会出现这个情况,暂时针对具体问题修复 litianyi 20160908
-			response_code_ = result_;
-		if (callback_message_loop_ != nullptr) {
-			// Note: nbase::Bind removed - message loop posting not available
-			// Run the callback on current thread
-			cb(content_, succeed_, response_code_);
-		} else {
-			// Run the callback on current thread
-			cb(content_, succeed_, response_code_);
+		if (content_callback_) {
+			ContentCallback cb = std::move(content_callback_);
+			content_callback_ = nullptr;
+			try {
+				cb(content_, succeed, response_code_);
+			} catch (...) {
+			}
 		}
-	} else {
-		if (!file_callback_)
-			return;
-		CompletionCallback cb = file_callback_;
+	} else if (file_callback_) {
+		CompletionCallback cb = std::move(file_callback_);
 		file_callback_ = nullptr;
-
-		bool succeed_ = download_ok();
-		if (!succeed_
-			&& (response_code_ == 200 || response_code_ == 206 || response_code_ == 0))//到达设置的超时时间条件CURLOPT_LOW_SPEED_TIME会出现这个情况,暂时针对具体问题修复 litianyi 20160908
-			response_code_ = result_;
-		if (callback_message_loop_ != nullptr) {
-			// Note: nbase::Bind removed - message loop posting not available
-			cb(succeed_, response_code_);
-		} else {
-			cb(succeed_, response_code_);
+		try {
+			cb(succeed, response_code_);
+		} catch (...) {
 		}
 	}
+
 	progress_callback_ = nullptr;
+	speed_callback_ = nullptr;
 }
 
 void CurlHttpRequest::NotifyProgress(

@@ -95,6 +95,10 @@ set(CURL_USE_LIBSSH2 OFF CACHE BOOL "" FORCE)              # Disable libssh2 sup
 
 add_subdirectory(deps/curl EXCLUDE_FROM_ALL)
 
+# OpenSSL is required by the embedded curl configuration and by the TLS test
+# server support library.
+find_package(OpenSSL REQUIRED)
+
 # Find optional curl dependencies that curl's auto-detection may have found
 # These will be linked with curl if they're available
 set(minimal_libs OpenSSL::SSL OpenSSL::Crypto ZLIB::ZLIB)

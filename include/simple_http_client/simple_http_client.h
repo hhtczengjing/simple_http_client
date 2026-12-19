@@ -15,8 +15,9 @@
 
 namespace simple_http_client {
 
-// Callback type for async operations
-// Parameters: HttpResponse (contains status_code, body, headers, error_message)
+// Callback type for async operations.
+// Callbacks run on an internal callback thread, not on the curl/HTTP loop and
+// not necessarily on the thread that submitted the request.
 using AsyncCallback = std::function<void(const HttpResponse&)>;
 
 class SimpleHttpClient {
@@ -79,6 +80,11 @@ public:
 
     // Get current request timeout in milliseconds
     static long GetTimeout();
+
+    // Set a PEM CA bundle used to verify HTTPS peers. An empty path restores
+    // libcurl's default trust store. This is useful for private/test CAs.
+    static void SetCaBundleFile(const std::string& ca_file);
+    static std::string GetCaBundleFile();
 
     // ========================================================================
     // Asynchronous API - Non-blocking callbacks

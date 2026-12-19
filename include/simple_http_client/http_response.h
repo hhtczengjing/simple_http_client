@@ -24,6 +24,15 @@ struct HttpResponse {
         return status_code >= 200 && status_code < 300;
     }
 
+    // Documentation-compatible aliases.
+    bool IsSuccessful() const { return IsSuccess(); }
+    int GetStatusCode() const { return status_code; }
+    const std::string& GetBody() const { return body; }
+    const std::string& GetError() const { return error_message; }
+    const std::map<std::string, std::string>& GetHeaders() const {
+        return headers;
+    }
+
     // Check if an error occurred
     bool HasError() const {
         return !error_message.empty();
