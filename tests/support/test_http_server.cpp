@@ -5,6 +5,7 @@
 #include <openssl/ssl.h>
 
 #include <algorithm>
+#include <csignal>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -230,6 +231,12 @@ public:
         if (running_.load())
             return true;
 
+#ifndef _WIN32
+        // Writing a response after the client closed its socket must not kill
+        // the test process with SIGPIPE.
+        std::signal(SIGPIPE, SIG_IGN);
+#endif
+
         stopping_.store(false);
         tls_ = use_tls;
         if (use_tls) {
@@ -310,6 +317,24 @@ public:
         }
 
         ReleaseAllGates();
+
+        // shutdown() wakes accept()/recv() on platforms where close() alone
+        // does not interrupt a blocking call in another thread.
+#ifdef _WIN32
+        shutdown(listen_socket_, SD_BOTH);
+#else
+        shutdown(listen_socket_, SHUT_RDWR);
+#endif
+        {
+            std::lock_guard<std::mutex> lock(socket_mutex_);
+            for (SocketType socket : active_sockets_) {
+#ifdef _WIN32
+                shutdown(socket, SD_BOTH);
+#else
+                shutdown(socket, SHUT_RDWR);
+#endif
+            }
+        }
         // Do not write listen_socket_ while AcceptLoop may still read it.
         CloseSocket(listen_socket_);
 
@@ -395,6 +420,18 @@ public:
     }
 
 private:
+    void TrackClientSocket(SocketType socket) {
+        std::lock_guard<std::mutex> lock(socket_mutex_);
+        active_sockets_.push_back(socket);
+    }
+
+    void UntrackClientSocket(SocketType socket) {
+        std::lock_guard<std::mutex> lock(socket_mutex_);
+        active_sockets_.erase(
+            std::remove(active_sockets_.begin(), active_sockets_.end(), socket),
+            active_sockets_.end());
+    }
+
     void AcceptLoop() {
         while (!stopping_.load()) {
             const SocketType connection =
@@ -402,8 +439,10 @@ private:
             if (connection == kInvalidSocket)
                 break;
 
+            TrackClientSocket(connection);
             std::lock_guard<std::mutex> lock(connection_mutex_);
             if (stopping_.load()) {
+                UntrackClientSocket(connection);
                 CloseSocket(connection);
                 break;
             }
@@ -419,6 +458,7 @@ private:
             if (ssl == nullptr || SSL_set_fd(ssl, static_cast<int>(socket)) == 0 ||
                 SSL_accept(ssl) <= 0) {
                 SSL_free(ssl);
+                UntrackClientSocket(socket);
                 CloseSocket(socket);
                 return;
             }
@@ -427,6 +467,7 @@ private:
         HttpRequest request;
         if (!ReadRequest(socket, ssl, request)) {
             SSL_free(ssl);
+            UntrackClientSocket(socket);
             CloseSocket(socket);
             return;
         }
@@ -460,6 +501,7 @@ private:
 
         if (response.close_without_response) {
             SSL_free(ssl);
+            UntrackClientSocket(socket);
             CloseSocket(socket);
             return;
         }
@@ -493,6 +535,7 @@ private:
 
         SendAll(socket, ssl, output.str());
         SSL_free(ssl);
+        UntrackClientSocket(socket);
         CloseSocket(socket);
     }
 
@@ -575,6 +618,9 @@ private:
     std::thread accept_thread_;
     std::vector<std::thread> connection_threads_;
     std::mutex connection_mutex_;
+
+    std::mutex socket_mutex_;
+    std::vector<SocketType> active_sockets_;
 
     mutable std::mutex route_mutex_;
     std::map<std::string, HttpRequestHandler> routes_;

@@ -10,10 +10,18 @@
 
 #include <vector>
 #include <cstdint>
+#include <string>
 #include "net/base/net_export.h"
+
+#if defined(_WIN32)
+#include <winsock2.h>
+#include <ws2tcpip.h>
+typedef int socklen_t;
+#else
 #include <netdb.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#endif
 
 namespace net
 {

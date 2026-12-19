@@ -8,6 +8,7 @@
 #include "simple_http_client/ip_endpoint.h"
 
 #include <assert.h>
+#include <cstring>
 #if defined(OS_WIN)
 #include <winsock2.h>
 #elif defined(OS_POSIX)
