@@ -6,24 +6,36 @@ project(simplehttpclient
     HOMEPAGE_URL "https://github.com/hhtczengjing/simple_http_client"
 )
 
-# Set C++ standard globally
-set(CMAKE_CXX_STANDARD 17)
+include(GNUInstallDirs)
+
+# The library public API and implementation target C++11. The tests directory
+# raises the standard to C++17 for GoogleTest and filesystem-based tests.
+set(CMAKE_CXX_STANDARD 11)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# When included with add_subdirectory(), do not build tests or add install
+# rules by default. Standalone builds retain the historical defaults.
+if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+    set(SIMPLEHTTPCLIENT_IS_TOP_LEVEL ON)
+else()
+    set(SIMPLEHTTPCLIENT_IS_TOP_LEVEL OFF)
+endif()
+
 # Build options
 option(SIMPLEHTTPCLIENT_SHARED_LIBS "Build shared libraries instead of static" OFF)
-option(SIMPLEHTTPCLIENT_BUILD_TESTS "Build unit tests" ON)
-option(SIMPLEHTTPCLIENT_INSTALL "Install targets" ON)
+option(SIMPLEHTTPCLIENT_BUILD_TESTS "Build unit tests" ${SIMPLEHTTPCLIENT_IS_TOP_LEVEL})
+option(SIMPLEHTTPCLIENT_INSTALL "Install targets and public headers" ${SIMPLEHTTPCLIENT_IS_TOP_LEVEL})
 option(ENABLE_SANITIZER "Enable AddressSanitizer/ThreadSanitizer (OFF, ADDRESS, MEMORY, THREAD, UNDEFINED)" OFF)
 option(SIMPLEHTTPCLIENT_ENABLE_COVERAGE "Instrument the library and tests for coverage reporting" OFF)
 
-# Set default build type
-if(NOT CMAKE_BUILD_TYPE)
+# Set default build type for standalone builds only. A parent project controls
+# CMAKE_BUILD_TYPE when this library is added with add_subdirectory().
+if(NOT CMAKE_BUILD_TYPE AND SIMPLEHTTPCLIENT_IS_TOP_LEVEL)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type (Debug, Release, RelWithDebInfo, MinSizeRel)" FORCE)
 endif()
 
-message(STATUS "simplehttpclient v${CMAKE_PROJECT_VERSION} - ${CMAKE_BUILD_TYPE} build")
+message(STATUS "simplehttpclient v${PROJECT_VERSION} - ${CMAKE_BUILD_TYPE} build")
 
 # Sanitizer configuration
 if(ENABLE_SANITIZER)
@@ -72,27 +84,90 @@ if(ENABLE_SANITIZER)
     message(STATUS "  - Minimal optimization (-O1) for better error reporting")
 endif()
 
-# Build curl and libuv from embedded source
-# curl options for static build without curl's test suite
-set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)             # Static library
-set(BUILD_STATIC_LIBS ON CACHE BOOL "" FORCE)              # Enable static build
-set(CURL_USE_OPENSSL ON CACHE BOOL "" FORCE)               # Use OpenSSL for SSL/TLS
-set(CURL_ZLIB ON CACHE BOOL "" FORCE)                      # Enable zlib compression
-set(CURL_DISABLE_TESTS ON CACHE BOOL "" FORCE)             # Disable curl's test suite
-set(BUILD_TESTING OFF CACHE BOOL "" FORCE)                 # Disable curl's CMake test configuration
-# Disable optional dependencies that may not be available on all systems
-set(CURL_USE_BROTLI OFF CACHE BOOL "" FORCE)               # Disable brotli compression
-set(CURL_USE_ZSTD OFF CACHE BOOL "" FORCE)                 # Disable zstd compression
-set(CURL_USE_NGHTTP2 OFF CACHE BOOL "" FORCE)              # Disable HTTP/2
-set(CURL_USE_NGHTTP3 OFF CACHE BOOL "" FORCE)              # Disable HTTP/3
-set(CURL_DISABLE_LDAP ON CACHE BOOL "" FORCE)              # Disable LDAP
-set(CURL_USE_IDN OFF CACHE BOOL "" FORCE)                  # Disable IDN support
-set(CURL_USE_LIBIDN2 OFF CACHE BOOL "" FORCE)              # Disable international domain names
-set(CURL_USE_LIBPSL OFF CACHE BOOL "" FORCE)               # Disable Public Suffix List
-set(CURL_USE_NGTCP2 OFF CACHE BOOL "" FORCE)               # Disable QUIC support
-set(CURL_USE_QUICHE OFF CACHE BOOL "" FORCE)               # Disable alternative QUIC
-set(CURL_USE_GSASL OFF CACHE BOOL "" FORCE)                # Disable simple auth
-set(CURL_USE_LIBSSH2 OFF CACHE BOOL "" FORCE)              # Disable libssh2 support
+if(NOT EXISTS "${PROJECT_SOURCE_DIR}/deps/curl/CMakeLists.txt")
+    message(FATAL_ERROR
+        "Bundled curl sources are missing at deps/curl. Run "
+        "'bash scripts/fetch-dependencies.sh' from the simple_http_client root.")
+endif()
+if(NOT EXISTS "${PROJECT_SOURCE_DIR}/deps/libuv/CMakeLists.txt")
+    message(FATAL_ERROR
+        "Bundled libuv sources are missing at deps/libuv. Run "
+        "'bash scripts/fetch-dependencies.sh' from the simple_http_client root.")
+endif()
+
+# curl and libuv contain cmake_minimum_required() versions that select OLD
+# behavior for option()/set(CACHE). On a fresh build they can clear ordinary
+# variables passed from this parent scope. Set both normal and cache values,
+# remember the caller's cache entries, and restore them after configuring the
+# bundled dependencies. This keeps deterministic feature detection without
+# permanently changing the parent project's cache.
+set(_simplehttpclient_dependency_cache_variables
+    BUILD_SHARED_LIBS
+    BUILD_STATIC_LIBS
+    BUILD_TESTING
+    CURL_USE_OPENSSL
+    CURL_ZLIB
+    CURL_BROTLI
+    CURL_ZSTD
+    USE_NGHTTP2
+    USE_NGTCP2
+    USE_QUICHE
+    CURL_DISABLE_LDAP
+    USE_LIBIDN2
+    CURL_USE_LIBPSL
+    CURL_USE_GSASL
+    CURL_USE_LIBSSH2
+    LIBUV_BUILD_SHARED
+    LIBUV_BUILD_TESTS
+    LIBUV_BUILD_BENCH
+)
+
+foreach(_variable IN LISTS _simplehttpclient_dependency_cache_variables)
+    set(_simplehttpclient_had_cache_${_variable} FALSE)
+    if(DEFINED CACHE{${_variable}})
+        set(_simplehttpclient_had_cache_${_variable} TRUE)
+        set(_simplehttpclient_saved_value_${_variable} "$CACHE{${_variable}}")
+        get_property(_saved_type CACHE "${_variable}" PROPERTY TYPE)
+        get_property(_saved_help CACHE "${_variable}" PROPERTY HELPSTRING)
+        get_property(_saved_strings CACHE "${_variable}" PROPERTY STRINGS)
+        get_property(_saved_advanced CACHE "${_variable}" PROPERTY ADVANCED)
+        set(_simplehttpclient_saved_type_${_variable} "${_saved_type}")
+        set(_simplehttpclient_saved_help_${_variable} "${_saved_help}")
+        set(_simplehttpclient_saved_strings_${_variable} "${_saved_strings}")
+        set(_simplehttpclient_saved_advanced_${_variable} "${_saved_advanced}")
+    endif()
+endforeach()
+
+function(_simplehttpclient_force_dependency_option name value)
+    set(${name} "${value}" PARENT_SCOPE)
+    set(${name} "${value}" CACHE BOOL
+        "Temporary simplehttpclient bundled dependency configuration" FORCE)
+endfunction()
+
+option(LIBUV_SHARED_LIBS "Build shared libuv instead of static" OFF)
+
+_simplehttpclient_force_dependency_option(BUILD_SHARED_LIBS OFF)
+_simplehttpclient_force_dependency_option(BUILD_STATIC_LIBS ON)
+_simplehttpclient_force_dependency_option(BUILD_TESTING OFF)
+_simplehttpclient_force_dependency_option(CURL_USE_OPENSSL ON)
+_simplehttpclient_force_dependency_option(CURL_ZLIB ON)
+_simplehttpclient_force_dependency_option(CURL_BROTLI OFF)
+_simplehttpclient_force_dependency_option(CURL_ZSTD OFF)
+_simplehttpclient_force_dependency_option(USE_NGHTTP2 OFF)
+_simplehttpclient_force_dependency_option(USE_NGTCP2 OFF)
+_simplehttpclient_force_dependency_option(USE_QUICHE OFF)
+_simplehttpclient_force_dependency_option(CURL_DISABLE_LDAP ON)
+_simplehttpclient_force_dependency_option(USE_LIBIDN2 OFF)
+_simplehttpclient_force_dependency_option(CURL_USE_LIBPSL OFF)
+_simplehttpclient_force_dependency_option(CURL_USE_GSASL OFF)
+_simplehttpclient_force_dependency_option(CURL_USE_LIBSSH2 OFF)
+_simplehttpclient_force_dependency_option(LIBUV_BUILD_TESTS OFF)
+_simplehttpclient_force_dependency_option(LIBUV_BUILD_BENCH OFF)
+if(LIBUV_SHARED_LIBS)
+    _simplehttpclient_force_dependency_option(LIBUV_BUILD_SHARED ON)
+else()
+    _simplehttpclient_force_dependency_option(LIBUV_BUILD_SHARED OFF)
+endif()
 
 # Find dependencies used by both curl and the tests at parent scope so their
 # imported targets are visible to every subdirectory.
@@ -110,6 +185,18 @@ add_subdirectory(deps/curl EXCLUDE_FROM_ALL)
 find_package(PkgConfig QUIET)
 if(PkgConfig_FOUND AND TARGET libcurl_static)
     foreach(_curl_pkg_module IN ITEMS libnghttp2 libbrotlidec libzstd libidn2)
+        # Do not leak search paths for optional curl features that are disabled
+        # into installed CMake exports.
+        if(_curl_pkg_module STREQUAL "libnghttp2" AND NOT USE_NGHTTP2)
+            continue()
+        elseif(_curl_pkg_module STREQUAL "libbrotlidec" AND NOT CURL_BROTLI)
+            continue()
+        elseif(_curl_pkg_module STREQUAL "libzstd" AND NOT CURL_ZSTD)
+            continue()
+        elseif(_curl_pkg_module STREQUAL "libidn2" AND NOT USE_LIBIDN2)
+            continue()
+        endif()
+
         pkg_check_modules(_curl_pkg QUIET "${_curl_pkg_module}")
         if(_curl_pkg_FOUND)
             list(APPEND _curl_pkg_library_dirs ${_curl_pkg_LIBRARY_DIRS})
@@ -123,13 +210,41 @@ if(PkgConfig_FOUND AND TARGET libcurl_static)
     endif()
 endif()
 
-# libuv options for static build without libuv's test suite
-option(LIBUV_SHARED_LIBS "Build shared libuv instead of static" OFF)
-set(LIBUV_BUILD_SHARED ${LIBUV_SHARED_LIBS} CACHE BOOL "" FORCE)
-option(LIBUV_BUILD_TESTS OFF)             # Disable tests
-option(LIBUV_BUILD_BENCH OFF)             # Disable benchmarks
-
 add_subdirectory(deps/libuv EXCLUDE_FROM_ALL)
+
+foreach(_variable IN LISTS _simplehttpclient_dependency_cache_variables)
+    unset(${_variable})
+    if(_simplehttpclient_had_cache_${_variable})
+        if(NOT _simplehttpclient_saved_type_${_variable})
+            set(_simplehttpclient_saved_type_${_variable} UNINITIALIZED)
+        endif()
+        set(${_variable} "${_simplehttpclient_saved_value_${_variable}}"
+            CACHE "${_simplehttpclient_saved_type_${_variable}}"
+            "${_simplehttpclient_saved_help_${_variable}}" FORCE)
+        if(_simplehttpclient_saved_strings_${_variable})
+            set_property(CACHE "${_variable}" PROPERTY STRINGS
+                "${_simplehttpclient_saved_strings_${_variable}}")
+        endif()
+        if(_simplehttpclient_saved_advanced_${_variable})
+            mark_as_advanced(${_variable})
+        endif()
+    else()
+        unset(${_variable} CACHE)
+    endif()
+
+    unset(_simplehttpclient_had_cache_${_variable})
+    unset(_simplehttpclient_saved_value_${_variable})
+    unset(_simplehttpclient_saved_type_${_variable})
+    unset(_simplehttpclient_saved_help_${_variable})
+    unset(_simplehttpclient_saved_strings_${_variable})
+    unset(_simplehttpclient_saved_advanced_${_variable})
+endforeach()
+unset(_variable)
+unset(_saved_type)
+unset(_saved_help)
+unset(_saved_strings)
+unset(_saved_advanced)
+unset(_simplehttpclient_dependency_cache_variables)
 
 # Create alias to match pkg-config naming convention used elsewhere
 if(LIBUV_SHARED_LIBS)
@@ -159,7 +274,7 @@ endif()
 # Print configuration summary
 message(STATUS "")
 message(STATUS "simplehttpclient Configuration Summary:")
-message(STATUS "  Version:          ${CMAKE_PROJECT_VERSION}")
+message(STATUS "  Version:          ${PROJECT_VERSION}")
 message(STATUS "  Build Type:       ${CMAKE_BUILD_TYPE}")
 message(STATUS "  C++ Standard:     ${CMAKE_CXX_STANDARD}")
 message(STATUS "  Shared Libraries: ${SIMPLEHTTPCLIENT_SHARED_LIBS}")

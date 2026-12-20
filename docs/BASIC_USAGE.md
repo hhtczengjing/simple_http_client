@@ -9,7 +9,7 @@ Simple HTTP Client 是一个轻量级的 C++ HTTP 客户端库，基于 libcurl 
 ### 前置要求
 
 - CMake >= 3.16
-- C++17 兼容编译器
+- C++11 兼容编译器（构建测试时需要 C++17）
 - OpenSSL（用于 HTTPS 支持）
 - zlib（用于压缩）
 
@@ -212,18 +212,15 @@ auto MakeRequestWithRetry(const std::string& url, int max_retries = 3) {
 在你的 `CMakeLists.txt` 中添加：
 
 ```cmake
-find_package(simplehttpclient REQUIRED)
-target_link_libraries(your_target simple_http_client::simplehttpclient)
+find_package(simplehttpclient 1.0 CONFIG REQUIRED)
+target_link_libraries(your_target PRIVATE simplehttpclient::simplehttpclient)
 ```
+
+然后通过 `CMAKE_PREFIX_PATH` 指定安装前缀。源码子目录集成、OpenSSL/zlib 准备和 Windows/vcpkg 配置见 [外部项目集成指南](INTEGRATION.md)。
 
 ### 手动编译
 
-```bash
-g++ -std=c++17 your_code.cpp -o your_app \
-    -I/path/to/simple_http_client/include \
-    -L/path/to/simple_http_client/lib \
-    -lsimplehttpclient -lcurl -luv
-```
+手工编译不能只添加 `-lsimplehttpclient -lcurl -luv`，还需要处理 OpenSSL、zlib、线程库及平台系统库，并注意静态链接顺序。非 CMake 项目的头文件和运行时要求同样见 [外部项目集成指南](INTEGRATION.md)。
 
 ## API 参考
 
@@ -233,3 +230,4 @@ g++ -std=c++17 your_code.cpp -o your_app \
 
 - [高级使用](ADVANCED_USAGE.md) - 学习异步请求和自定义日志
 - [自定义日志](CUSTOM_LOGGING.md) - 与你的日志框架集成
+- [外部项目集成](INTEGRATION.md) - 安装包、源码集成和依赖管理

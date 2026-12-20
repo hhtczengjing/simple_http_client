@@ -5,6 +5,10 @@
 
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+cd "${PROJECT_ROOT}"
+
 CURL_REF="${CURL_REF:-curl-8_21_0}"
 LIBUV_REF="${LIBUV_REF:-v1.52.1}"
 
@@ -16,13 +20,24 @@ fetch_if_missing() {
     local ref="$3"
 
     if [[ -f "${directory}/CMakeLists.txt" ]]; then
-        echo "Using existing ${directory}"
+        local current_ref="unknown"
+        if [[ -d "${directory}/.git" ]]; then
+            current_ref="$(git -C "${directory}" describe --tags --always --dirty 2>/dev/null || echo unknown)"
+        fi
+        echo "Using existing ${directory} (${current_ref})"
+        echo "  Expected ref: ${ref}; existing checkouts are not modified automatically."
         return
     fi
 
+    if [[ -e "${directory}" ]]; then
+        echo "Error: ${directory} exists but is not a curl/libuv source tree." >&2
+        echo "Inspect it and remove or rename it manually, then rerun this script." >&2
+        exit 1
+    fi
+
     echo "Fetching ${repository} @ ${ref} into ${directory}"
-    rm -rf "${directory}"
     git clone --depth 1 --branch "${ref}" "${repository}" "${directory}"
+    git -C "${directory}" rev-parse HEAD
 }
 
 fetch_if_missing \

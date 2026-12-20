@@ -209,7 +209,7 @@ UvMessageLoop::UvMessageLoop()
 
 UvMessageLoop::UvMessageLoop(std::shared_ptr<HttpTaskRunner> runner)
     : runner_(std::move(runner)),
-      pump_(std::make_unique<LibuvMessagePump>(runner_))
+      pump_(std::unique_ptr<LibuvMessagePump>(new LibuvMessagePump(runner_)))
 {
     if (runner_ && runner_->BelongsToCurrentThread())
         current_loop_ = this;

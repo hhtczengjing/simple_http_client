@@ -68,7 +68,7 @@ CurlNetworkSessionManager::CurlNetworkSessionManager(
 CurlNetworkSessionManager::CurlNetworkSessionManager(
     std::shared_ptr<HttpTaskRunner> runner)
     : runner_(std::move(runner)),
-      pump_(std::make_unique<LibuvMessagePump>(runner_)),
+      pump_(std::unique_ptr<LibuvMessagePump>(new LibuvMessagePump(runner_))),
       shutdown_future_(shutdown_promise_.get_future().share())
 {
 }

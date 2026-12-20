@@ -283,7 +283,7 @@ HttpTaskRunner::TimerId HttpTaskRunner::PostDelayedTask(
         AddTimerOnLoop(id, due, std::move(task));
     } else {
         const bool posted = PostTask(
-            [this, id, due, task = std::move(task)]() mutable {
+            [this, id, due, task]() mutable {
                 AddTimerOnLoop(id, due, std::move(task));
             });
         if (!posted)

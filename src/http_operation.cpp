@@ -8,6 +8,7 @@
 
 #include <cctype>
 #include <climits>
+#include <functional>
 #include <sstream>
 #include <utility>
 
@@ -154,14 +155,17 @@ void CompleteHttpOperation(
     if (!dispatcher)
         return;
 
-    dispatcher->Post([callback = std::move(callback),
-                      response = std::move(response)]() mutable {
-        try {
-            callback(response);
-        } catch (...) {
-            // User exceptions must not escape the callback thread.
-        }
-    });
+    dispatcher->Post(std::bind(
+        [](const std::function<void(const HttpResponse&)>& cb,
+           const HttpResponse& resp) {
+            try {
+                cb(resp);
+            } catch (...) {
+                // User exceptions must not escape the callback thread.
+            }
+        },
+        std::move(callback),
+        std::move(response)));
 }
 
 } // namespace simple_http_client

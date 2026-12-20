@@ -208,8 +208,11 @@ latex/
 # Dependencies
 # ============================================================================
 
-# Note: deps/* is intentionally kept to track dependency sources
-# but you can uncomment below to ignore build artifacts within deps
+# curl/libuv are downloaded by scripts/fetch-dependencies.sh and are not
+# stored as gitlinks or vendored in this repository.
+deps/
+
+# Optional build directories inside a manually managed dependency checkout.
 # deps/*/build/
 # deps/*/CMakeFiles/
 
@@ -234,4 +237,3 @@ ehthumbs.db
 *.test
 test_output/
 coverage/
-deps/

@@ -78,7 +78,7 @@ jobs:
           cmake -S . -B build -G Ninja
           -DCMAKE_BUILD_TYPE=Release
           -DSIMPLEHTTPCLIENT_BUILD_TESTS=ON
-          -DSIMPLEHTTPCLIENT_INSTALL=OFF
+          -DSIMPLEHTTPCLIENT_INSTALL=ON
 
       - name: Configure (Windows)
         if: runner.os == 'Windows'
@@ -92,7 +92,7 @@ jobs:
           cmake -S . -B build `
             -A x64 `
             -DSIMPLEHTTPCLIENT_BUILD_TESTS=ON `
-            -DSIMPLEHTTPCLIENT_INSTALL=OFF `
+            -DSIMPLEHTTPCLIENT_INSTALL=ON `
             "-DCMAKE_TOOLCHAIN_FILE=$toolchain"
 
       - name: Build
@@ -106,6 +106,51 @@ jobs:
         run: >
           ctest --test-dir build -C Release --output-on-failure
           -LE "^external$" --no-tests=error
+
+      - name: Install CMake package (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: >
+          cmake --install build --config Release
+          --prefix "$GITHUB_WORKSPACE/build-package"
+
+      - name: Install CMake package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: >
+          cmake --install build --config Release
+          --prefix "$env:GITHUB_WORKSPACE/build-package"
+
+      - name: Verify installed package from an external consumer (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          cmake -S examples/consumer -B build-consumer -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$GITHUB_WORKSPACE/build-package"
+          cmake --build build-consumer --config Release --parallel
+          ctest --test-dir build-consumer -C Release --output-on-failure
+
+      - name: Verify installed package from an external consumer (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $toolchain = Join-Path $env:VCPKG_ROOT "scripts/buildsystems/vcpkg.cmake"
+          cmake -S examples/consumer -B build-consumer -A x64 `
+            "-DCMAKE_PREFIX_PATH=$env:GITHUB_WORKSPACE/build-package" `
+            "-DCMAKE_TOOLCHAIN_FILE=$toolchain"
+          cmake --build build-consumer --config Release --parallel
+          ctest --test-dir build-consumer -C Release --output-on-failure
+
+      - name: Verify add_subdirectory consumer (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          cmake -S examples/consumer -B build-source-consumer -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DSIMPLEHTTPCLIENT_CONSUMER_SOURCE_DIR="$GITHUB_WORKSPACE"
+          cmake --build build-source-consumer --parallel
+          ctest --test-dir build-source-consumer --output-on-failure
 
       - name: Expose Windows CMake diagnostics
         if: failure() && runner.os == 'Windows'
@@ -130,6 +175,57 @@ jobs:
             build/CMakeFiles/CMakeOutput.log
             build/CMakeCache.txt
           if-no-files-found: ignore
+
+  cmake-3-16-package:
+    name: cmake-3.16-package-consumer
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Fetch curl and libuv sources
+        shell: bash
+        run: bash scripts/fetch-dependencies.sh
+
+      - name: Install build dependencies
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential curl ninja-build pkg-config \
+            libssl-dev zlib1g-dev
+
+      - name: Install CMake 3.16.9
+        shell: bash
+        run: |
+          cmake_dir="$RUNNER_TEMP/cmake-3.16.9-Linux-x86_64"
+          curl -fsSL \
+            https://github.com/Kitware/CMake/releases/download/v3.16.9/cmake-3.16.9-Linux-x86_64.tar.gz \
+            -o "$RUNNER_TEMP/cmake-3.16.9.tar.gz"
+          tar -xzf "$RUNNER_TEMP/cmake-3.16.9.tar.gz" -C "$RUNNER_TEMP"
+          echo "$cmake_dir/bin" >> "$GITHUB_PATH"
+          "$cmake_dir/bin/cmake" --version
+
+      - name: Build and install with CMake 3.16
+        shell: bash
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DSIMPLEHTTPCLIENT_BUILD_TESTS=OFF \
+            -DSIMPLEHTTPCLIENT_INSTALL=ON \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/simplehttpclient-sdk"
+          cmake --build build --parallel
+          cmake --install build
+
+      - name: Verify package consumer with CMake 3.16
+        shell: bash
+        run: |
+          cmake -S examples/consumer -B build-consumer -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/simplehttpclient-sdk"
+          cmake --build build-consumer --parallel
+          ctest --test-dir build-consumer --output-on-failure
 
   asan-ubsan:
     name: linux-asan-ubsan

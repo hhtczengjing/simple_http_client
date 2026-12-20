@@ -16,13 +16,23 @@
 
 ## 快速开始
 
-### 构建
+### 准备依赖并构建
+
+首次检出或源码包中缺少 `deps/curl`、`deps/libuv` 时，先执行：
+
+```bash
+bash scripts/fetch-dependencies.sh
+```
+
+然后构建：
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 cmake --install build
 ```
+
+`cmake --install` 会安装公开头文件、本库、bundled curl/libuv 以及 CMake 包配置。
 
 ### 简单 GET 请求
 
@@ -56,12 +66,36 @@ std::map<std::string, std::string> params = {
 auto response = SimpleHttpClient::Post("https://api.example.com/submit", params);
 ```
 
+## 在其他项目中集成
+
+### 使用安装后的 CMake 包
+
+```cmake
+find_package(simplehttpclient 1.0 CONFIG REQUIRED)
+target_link_libraries(my_app PRIVATE simplehttpclient::simplehttpclient)
+```
+
+配置时通过 `CMAKE_PREFIX_PATH` 指定安装前缀。包配置会自动传递 curl、libuv、OpenSSL、zlib 和系统库依赖。
+
+### 使用源码子目录
+
+先执行 `scripts/fetch-dependencies.sh` 准备 `deps/`，然后：
+
+```cmake
+set(SIMPLEHTTPCLIENT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+add_subdirectory(third_party/simple_http_client)
+target_link_libraries(my_app PRIVATE simplehttpclient)
+```
+
+完整的安装、依赖版本管理、vcpkg、运行时分发和故障排查说明见 [外部项目集成指南](docs/INTEGRATION.md)，也可以参考独立的 [consumer 示例](examples/consumer)。
+
 ## 文档
 
 - **[基础使用](docs/BASIC_USAGE.md)** - 常见用法和模式
 - **[高级使用](docs/ADVANCED_USAGE.md)** - 异步请求和性能优化
 - **[API 参考](docs/API_REFERENCE.md)** - 完整的 API 文档
 - **[自定义日志](docs/CUSTOM_LOGGING.md)** - 与你的日志框架集成
+- **[外部项目集成](docs/INTEGRATION.md)** - `add_subdirectory`、`find_package`、依赖管理和分发
 
 ## 关键 API
 
@@ -174,7 +208,7 @@ ctest --test-dir build -C Release --output-on-failure -LE external
 ## 系统要求
 
 - CMake >= 3.16
-- C++17 编译器
+- 支持 C++11 的编译器（仅构建测试时，GoogleTest 和测试夹具需要 C++17）
 - OpenSSL（用于 HTTPS）
 - zlib（用于压缩）
 

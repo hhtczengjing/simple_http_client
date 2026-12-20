@@ -8,7 +8,6 @@
 #include "simple_http_client/curl_http_request_base.h"
 
 #include <cstring>
-#include <filesystem>
 #include <iostream>
 
 // Simple logging macros to replace nbase logging

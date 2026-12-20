@@ -1,3 +1,9 @@
+# GoogleTest v1.18 and several test fixtures require C++17. This setting is
+# directory-scoped and does not raise the library's public requirement.
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
 # Example-based tests that rely on public internet services.
 add_executable(dummy_test
     unit/dummy_test.cpp
@@ -6,7 +12,7 @@ add_executable(dummy_test
     examples/download_file_test.cpp
 )
 target_link_libraries(dummy_test PRIVATE simplehttpclient)
-target_include_directories(dummy_test PRIVATE ${CMAKE_SOURCE_DIR}/include)
+target_include_directories(dummy_test PRIVATE ${PROJECT_SOURCE_DIR}/include)
 target_compile_features(dummy_test PRIVATE cxx_std_17)
 add_test(NAME DummyTest COMMAND dummy_test)
 set_tests_properties(DummyTest PROPERTIES
@@ -17,7 +23,7 @@ set_tests_properties(DummyTest PROPERTIES
 # Placeholder smoke test.
 add_executable(integration_test integration_test.cpp)
 target_link_libraries(integration_test PRIVATE simplehttpclient)
-target_include_directories(integration_test PRIVATE ${CMAKE_SOURCE_DIR}/include)
+target_include_directories(integration_test PRIVATE ${PROJECT_SOURCE_DIR}/include)
 target_compile_features(integration_test PRIVATE cxx_std_17)
 add_test(NAME IntegrationTest COMMAND integration_test)
 set_tests_properties(IntegrationTest PROPERTIES
@@ -47,7 +53,7 @@ add_executable(http_transport_integration_test http_transport_integration_test.c
 target_link_libraries(http_transport_integration_test
     PRIVATE simplehttpclient http_test_support)
 target_include_directories(http_transport_integration_test PRIVATE
-    ${CMAKE_SOURCE_DIR}/include_internal)
+    ${PROJECT_SOURCE_DIR}/include_internal)
 target_compile_features(http_transport_integration_test PRIVATE cxx_std_17)
 add_test(NAME HttpTransportIntegrationTest COMMAND http_transport_integration_test)
 set_tests_properties(HttpTransportIntegrationTest PROPERTIES
@@ -107,13 +113,13 @@ function(simplehttpclient_add_gtest target source)
         GTest::gtest_main
         ${SIMPLEHTTPCLIENT_GMOCK_TARGET}
     )
-    target_include_directories(${target} PRIVATE ${CMAKE_SOURCE_DIR}/include)
+    target_include_directories(${target} PRIVATE ${PROJECT_SOURCE_DIR}/include)
     target_compile_features(${target} PRIVATE cxx_std_17)
 
     if(TEST_ARG_INTERNAL)
         target_include_directories(${target} PRIVATE
-            ${CMAKE_SOURCE_DIR}/include_internal
-            ${CMAKE_SOURCE_DIR}/include/internal
+        ${PROJECT_SOURCE_DIR}/include_internal
+        ${PROJECT_SOURCE_DIR}/include/internal
         )
     endif()
     if(TEST_ARG_HTTP_SUPPORT)

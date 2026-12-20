@@ -6,12 +6,12 @@
 // Making http requests using Curl on a MessageLoop based thread
 
 #include "simple_http_client/curl_http_request.h"
+#include "internal/file_util.h"
 
 #include <chrono>
 #include <codecvt>
 #include <cstdio>
 #include <cstring>
-#include <filesystem>
 #include <iostream>
 #include <locale>
 #include <utility>
@@ -33,26 +33,52 @@
 
 namespace {
 
-std::filesystem::path ToFileSystemPath(const std::wstring& path)
+#ifdef _WIN32
+typedef std::wstring NativeFilePath;
+#else
+typedef std::string NativeFilePath;
+#endif
+
+NativeFilePath ToFileSystemPath(const std::wstring& path)
 {
 #ifdef _WIN32
-	return std::filesystem::path(path);
+	return path;
 #else
 	std::wstring_convert<std::codecvt_utf8<wchar_t>> converter;
-	return std::filesystem::path(converter.to_bytes(path));
+	return converter.to_bytes(path);
 #endif
 }
 
-void EnsureParentDirectory(const std::filesystem::path& path)
+std::string FilePathForLog(const NativeFilePath& path)
 {
-	const auto parent = path.parent_path();
-	if (!parent.empty()) {
-		std::error_code error;
-		std::filesystem::create_directories(parent, error);
+#ifdef _WIN32
+	if (path.empty()) {
+		return std::string();
 	}
+	const int length = WideCharToMultiByte(
+		CP_UTF8, 0, path.c_str(), static_cast<int>(path.size()),
+		nullptr, 0, nullptr, nullptr);
+	if (length <= 0) {
+		return std::string("<unrepresentable path>");
+	}
+	std::string result(static_cast<size_t>(length), '\0');
+	if (WideCharToMultiByte(
+			CP_UTF8, 0, path.c_str(), static_cast<int>(path.size()),
+			&result[0], length, nullptr, nullptr) <= 0) {
+		return std::string("<unrepresentable path>");
+	}
+	return result;
+#else
+	return path;
+#endif
 }
 
-FILE* OpenBinaryFile(const std::filesystem::path& path,
+void EnsureParentDirectory(const NativeFilePath& path)
+{
+	(void)simple_http_client::internal::EnsureParentDirectories(path);
+}
+
+FILE* OpenBinaryFile(const NativeFilePath& path,
 					 const char* posix_mode,
 					 const wchar_t* windows_mode)
 {
@@ -353,7 +379,7 @@ bool CurlHttpRequest::OpenFileForWrite()
 		EnsureParentDirectory(path);
 		FILE* file = OpenBinaryFile(path, "wb", L"wb");
 		if (file == nullptr) {
-			std::cerr << "ERROR: Open local file failed: " << path.string() << "\n";
+			std::cerr << "ERROR: Open local file failed: " << FilePathForLog(path) << "\n";
 			return false;
 		}
 		file_handle_.reset(file);
@@ -376,7 +402,7 @@ bool CurlHttpRequest::OpenFileForRangeWrite()
 				file = OpenBinaryFile(path, "w+b", L"w+b");
 			if (file == nullptr) {
 				std::cerr << "ERROR: Open local file failed: "
-						  << path.string() << "\n";
+						  << FilePathForLog(path) << "\n";
 				return false;
 			}
 			file_handle_.reset(file);
@@ -404,7 +430,7 @@ bool CurlHttpRequest::OpenFileForRangeWrite()
 			FILE* cfg_file = OpenBinaryFile(cfg_path, "w+b", L"w+b");
 			if (cfg_file == nullptr) {
 				std::cerr << "ERROR: Open cfg file failed: "
-						  << cfg_path.string() << "\n";
+						  << FilePathForLog(cfg_path) << "\n";
 				return false;
 			}
 			cfg_file_handle_.reset(cfg_file);
@@ -492,8 +518,8 @@ void CurlHttpRequest::OnError()
 		// break point transfer should not
 		// delete temp file while http error occurred.
 		if(!cfg_file_handle_){
-			// Note: DeleteFile removed - platform-specific
-			// std::filesystem::remove() should be used for cross-platform compatibility
+			// The temporary file is retained after transfer errors so that a
+			// later range request can resume the download.
 		}
 	}
 	if(cfg_file_handle_) {
