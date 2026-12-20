@@ -10,14 +10,14 @@
 | `find_package` | 多个项目复用同一版本，或发布预编译 SDK | 安装包包含本库、curl、libuv 的库文件、头文件和 CMake 导出目标 |
 | 手工添加头文件和链接库 | 不使用 CMake 的 Visual Studio/Xcode/Make 项目 | 可以使用，但必须自行处理全部传递依赖、链接顺序和运行时库，优先建议改用 CMake |
 
-当前默认构建静态库。库和公开头文件要求 **C++11**，以下消费者示例也使用 C++11；CMake 最低版本为 3.16。构建本库测试时，GoogleTest v1.18 和部分测试夹具需要 C++17。
+当前默认构建静态库。库和公开头文件要求 **C++11**，以下消费者示例也使用 C++11；CMake 最低版本为 3.18（由 bundled curl 决定）。构建本库测试时，GoogleTest v1.18 和部分测试夹具需要 C++17。
 
 ## 1. 准备构建环境
 
 无论采用哪种方式，都需要：
 
 - 支持 C++11 的编译器；
-- CMake >= 3.16；
+- CMake >= 3.18；
 - OpenSSL 开发包；
 - zlib 开发包；
 - 对应平台的系统网络和线程库。
@@ -81,7 +81,7 @@ bash third_party/simple_http_client/scripts/fetch-dependencies.sh
 ### 2.2 配置宿主项目
 
 ```cmake
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.18)
 project(my_app LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 11)
@@ -159,7 +159,7 @@ simplehttpclient-sdk/
 ### 3.2 在宿主项目中查找包
 
 ```cmake
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.18)
 project(my_app LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 11)

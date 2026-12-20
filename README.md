@@ -207,7 +207,7 @@ ctest --test-dir build -C Release --output-on-failure -LE external
 
 ## 系统要求
 
-- CMake >= 3.16
+- CMake >= 3.18（由 bundled curl 的最低版本要求决定）
 - 支持 C++11 的编译器（仅构建测试时，GoogleTest 和测试夹具需要 C++17）
 - OpenSSL（用于 HTTPS）
 - zlib（用于压缩）

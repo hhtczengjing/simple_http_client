@@ -182,7 +182,7 @@ if [ "$INSTALL_DEPS" = "ON" ]; then
             echo -e "${YELLOW}Warning: Unknown distribution '$DISTRO'. Skipping automatic dependency installation.${NC}"
             echo "Please install the following packages manually:"
             echo "  - build-essential or gcc/g++"
-            echo "  - cmake (3.16+)"
+            echo "  - cmake (3.18+)"
             echo "  - pkg-config"
             echo "  - libcurl development headers"
             echo "  - libuv development headers"

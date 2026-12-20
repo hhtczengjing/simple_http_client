@@ -176,8 +176,8 @@ jobs:
             build/CMakeCache.txt
           if-no-files-found: ignore
 
-  cmake-3-16-package:
-    name: cmake-3.16-package-consumer
+  cmake-3-18-package:
+    name: cmake-3.18-package-consumer
     runs-on: ubuntu-latest
 
     steps:
@@ -196,18 +196,18 @@ jobs:
             build-essential curl ninja-build pkg-config \
             libssl-dev zlib1g-dev
 
-      - name: Install CMake 3.16.9
+      - name: Install CMake 3.18.0
         shell: bash
         run: |
-          cmake_dir="$RUNNER_TEMP/cmake-3.16.9-Linux-x86_64"
+          cmake_dir="$RUNNER_TEMP/cmake-3.18.0-Linux-x86_64"
           curl -fsSL \
-            https://github.com/Kitware/CMake/releases/download/v3.16.9/cmake-3.16.9-Linux-x86_64.tar.gz \
-            -o "$RUNNER_TEMP/cmake-3.16.9.tar.gz"
-          tar -xzf "$RUNNER_TEMP/cmake-3.16.9.tar.gz" -C "$RUNNER_TEMP"
+            https://github.com/Kitware/CMake/releases/download/v3.18.0/cmake-3.18.0-Linux-x86_64.tar.gz \
+            -o "$RUNNER_TEMP/cmake-3.18.0.tar.gz"
+          tar -xzf "$RUNNER_TEMP/cmake-3.18.0.tar.gz" -C "$RUNNER_TEMP"
           echo "$cmake_dir/bin" >> "$GITHUB_PATH"
           "$cmake_dir/bin/cmake" --version
 
-      - name: Build and install with CMake 3.16
+      - name: Build and install with CMake 3.18
         shell: bash
         run: |
           cmake -S . -B build -G Ninja \
@@ -218,7 +218,7 @@ jobs:
           cmake --build build --parallel
           cmake --install build
 
-      - name: Verify package consumer with CMake 3.16
+      - name: Verify package consumer with CMake 3.18
         shell: bash
         run: |
           cmake -S examples/consumer -B build-consumer -G Ninja \

@@ -8,7 +8,7 @@ Simple HTTP Client 是一个轻量级的 C++ HTTP 客户端库，基于 libcurl 
 
 ### 前置要求
 
-- CMake >= 3.16
+- CMake >= 3.18
 - C++11 兼容编译器（构建测试时需要 C++17）
 - OpenSSL（用于 HTTPS 支持）
 - zlib（用于压缩）
